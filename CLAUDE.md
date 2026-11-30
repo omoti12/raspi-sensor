@@ -20,6 +20,7 @@
 | Camera Module 3（imx708） | CAM/DISP端子、Pi 5用のミニケーブル | 動作確認済み。最初は接触不良でタイムアウトしたが、差し直しで解決 |
 | AMG8833 赤外線アレイ（8×8） | I2C、アドレス 0x68。3.3V=1番、SDA=3番、SCL=5番、GND=6番ピン | 動作確認済み。線がゆるんで `Remote I/O error` が出たことがある |
 | USBマイク（USB PnP Sound Device） | USB。ALSA名 `plughw:CARD=Device,DEV=0`（カード2） | 認識済み。騒音測定を作成中 |
+| Grove HM3301 PM2.5センサー（Seeed） | I2C、アドレス 0x40。VCC(赤)=17番(3.3V)、GND(黒)=9番、SDA(白)=3番、SCL(黄)=5番（SDA/SCLはAMG8833と共有） | `i2cdetect` で 40 を確認済み |
 
 ## ラズパイ上のプログラム（~/）
 | ファイル | 内容 | URL |
@@ -29,6 +30,7 @@
 | `thermo_view.py` | 熱画像をブラウザ表示（8×8マス目、ぼかしなし） | http://sanngou.local:8001 |
 | `thermo_view2.py` | 熱画像を32×32に補間＋色を12段階で表示 | http://sanngou.local:8001 |
 | `thermo_cam.py` | カメラ映像に熱画像を重ねて表示。本人は「重ねるのはなし」と判断 | http://sanngou.local:8000 |
+| `pm25.py` | HM3301でPM1.0/2.5/10を2秒ごとに表示・`pm25_log.csv` に記録（標準ライブラリのみ） | — |
 | `noise.py` | 騒音測定。`arecord` で録音し、numpyで1秒ごとの音量を計算して表示・`noise_log.csv` に記録 | — |
 
 注意：カメラは同時に1つのプログラムしか使えない（`Device or resource busy` のときは `pkill -f stream.py` など）。
