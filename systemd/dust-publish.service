@@ -1,0 +1,15 @@
+[Unit]
+Description=粉塵モニターのデータを GitHub Pages へ送る
+After=network-online.target dust-web.service
+Wants=network-online.target
+
+[Service]
+User=sanngouki
+WorkingDirectory=/home/sanngouki/raspi-sensor
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /home/sanngouki/raspi-sensor/publish.py
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

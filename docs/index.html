@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>粉塵モニター</title>
+<style>
+body{margin:0;font-family:sans-serif;background:#f5f6f8;color:#222}
+header{background:#1f2937;color:#fff;padding:12px 20px;font-size:20px}
+main{max-width:960px;margin:0 auto;padding:16px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.card{background:#fff;border-radius:8px;padding:14px 16px;box-shadow:0 1px 3px #0002}
+.card h2{margin:0 0 8px;font-size:16px}
+.row{display:flex;justify-content:space-between;padding:3px 0;font-size:15px}
+.row b{font-size:22px}
+.unit{font-size:12px;color:#666}
+.off{color:#999}
+.box{background:#fff;border-radius:8px;padding:14px 16px;margin-top:12px;box-shadow:0 1px 3px #0002}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+button{border:1px solid #bbb;background:#fff;border-radius:6px;padding:5px 12px;cursor:pointer}
+button.on{background:#1f2937;color:#fff;border-color:#1f2937}
+.legend span{display:inline-block;margin-right:14px;font-size:14px}
+.legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:4px}
+svg{width:100%;height:auto}
+#time{color:#666;font-size:13px;margin-top:6px}
+#time.warn{color:#b91c1c;font-weight:bold}
+.note{color:#666;font-size:13px;margin-top:8px}
+a{color:#2563eb}
+</style></head><body>
+<header>粉塵モニター</header>
+<main>
+<div class="cards">
+ <div class="card"><h2>SPS30</h2><div id="sps"></div></div>
+ <div class="card"><h2>HM3301</h2><div id="hm"></div></div>
+</div>
+<div id="time">読み込み中…</div>
+<div class="box">
+ <div class="ctl" id="items"></div>
+ <div class="ctl" id="ranges"></div>
+ <div class="legend"><span><i style="background:#2563eb"></i>SPS30</span><span><i style="background:#ea580c"></i>HM3301</span></div>
+ <svg id="chart" viewBox="0 0 800 320"></svg>
+ <div><a href="data.csv">CSVをダウンロード（直近7日分、5秒ごと）</a></div>
+ <div class="note">ラズパイが5分ごとにデータを送っています。グラフは1分ごとの平均値です。</div>
+</div>
+</main>
+<script>
+const ITEMS = {pm1: ["PM1.0", 0, 0], pm25: ["PM2.5", 1, 1], pm10: ["PM10", 3, 2]};
+const RANGES = [[60, "1時間"], [360, "6時間"], [1440, "24時間"]];
+let item = "pm25", minutes = 360, data = null;
+
+function buttons(id, list, current, set) {
+  const el = document.getElementById(id);
+  el.innerHTML = "";
+  list.forEach(([key, label]) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    if (key === current) b.className = "on";
+    b.onclick = () => { set(key); draw(); };
+    el.appendChild(b);
+  });
+}
+
+function card(id, values, labels) {
+  const el = document.getElementById(id);
+  if (!values) { el.innerHTML = '<div class="off">データなし</div>'; return; }
+  el.innerHTML = labels.map((l, i) =>
+    `<div class="row"><span>${l}</span><span><b>${values[i]}</b> <span class="unit">µg/m³</span></span></div>`
+  ).join("");
+}
+
+function line(points, color) {
+  if (points.length < 2) return "";
+  return `<polyline fill="none" stroke="${color}" stroke-width="2" points="${points.join(" ")}"/>`;
+}
+
+function chart(rows) {
+  const W = 800, H = 320, L = 50, R = 20, T = 10, B = 30;
+  const end = data.updated, t0 = end - minutes * 60000;
+  rows = rows.filter(r => r.t >= t0);
+  const [, si, hi] = ITEMS[item];
+  const sv = rows.filter(r => r.sps).map(r => [r.t, r.sps[si]]);
+  const hv = rows.filter(r => r.hm).map(r => [r.t, r.hm[hi]]);
+  let ymax = Math.max(10, ...sv.map(v => v[1]), ...hv.map(v => v[1]));
+  const step = Math.pow(10, Math.floor(Math.log10(ymax)));
+  ymax = Math.ceil(ymax / step) * step;
+  const x = t => L + (t - t0) / (end - t0) * (W - L - R);
+  const y = v => H - B - v / ymax * (H - T - B);
+  let s = "";
+  for (let i = 0; i <= 5; i++) {
+    const v = ymax * i / 5, yy = y(v);
+    s += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="#e5e7eb"/>`;
+    s += `<text x="${L - 6}" y="${yy + 4}" font-size="12" text-anchor="end" fill="#666">${+v.toFixed(1)}</text>`;
+  }
+  for (let i = 0; i <= 4; i++) {
+    const t = t0 + (end - t0) * i / 4, d = new Date(t);
+    const label = d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0");
+    const anchor = i === 0 ? "start" : i === 4 ? "end" : "middle";
+    s += `<text x="${x(t)}" y="${H - 8}" font-size="12" text-anchor="${anchor}" fill="#666">${label}</text>`;
+  }
+  s += line(sv.map(([t, v]) => `${x(t).toFixed(1)},${y(v).toFixed(1)}`), "#2563eb");
+  s += line(hv.map(([t, v]) => `${x(t).toFixed(1)},${y(v).toFixed(1)}`), "#ea580c");
+  s += `<text x="${L + 4}" y="${T + 12}" font-size="12" fill="#666">µg/m³</text>`;
+  document.getElementById("chart").innerHTML = s;
+}
+
+function draw() {
+  buttons("items", Object.entries(ITEMS).map(([k, v]) => [k, v[0]]), item, k => item = k);
+  buttons("ranges", RANGES, minutes, k => minutes = k);
+  if (!data) return;
+  const rows = data.rows;
+  const last = rows[rows.length - 1] || {};
+  card("sps", last.sps, ["PM1.0", "PM2.5", "PM4.0", "PM10"]);
+  card("hm", last.hm, ["PM1.0", "PM2.5", "PM10"]);
+  const el = document.getElementById("time");
+  if (!data.updated) {
+    el.textContent = "まだデータがありません（ラズパイからの送信待ち）";
+    el.className = "warn";
+    return;
+  }
+  const old = Date.now() - data.updated > 20 * 60000;
+  el.textContent = "最終更新：" + new Date(data.updated).toLocaleString("ja-JP")
+    + (old ? "（20分以上更新がありません。ラズパイを確認してください）" : "");
+  el.className = old ? "warn" : "";
+  chart(rows);
+}
+
+async function load() {
+  try {
+    data = await (await fetch("data.json?ts=" + Date.now(), {cache: "no-store"})).json();
+  } catch (e) {
+    document.getElementById("time").textContent = "データを読み込めませんでした";
+  }
+  draw();
+}
+draw();
+load();
+setInterval(load, 60000);
+</script></body></html>

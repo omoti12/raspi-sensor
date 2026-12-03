@@ -1,0 +1,14 @@
+[Unit]
+Description=粉塵モニター（SPS30・HM3301の測定とローカル表示 :8002）
+After=network.target
+
+[Service]
+User=sanngouki
+WorkingDirectory=/home/sanngouki/raspi-sensor
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /home/sanngouki/raspi-sensor/dust_web.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
