@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>センサーモニター</title>
+<style>
+body{margin:0;font-family:sans-serif;background:#f5f6f8;color:#222}
+header{background:#1f2937;color:#fff;padding:12px 20px;font-size:20px}
+main{max-width:960px;margin:0 auto;padding:16px}
+h2.sec{font-size:18px;margin:20px 0 8px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.card{background:#fff;border-radius:8px;padding:14px 16px;box-shadow:0 1px 3px #0002}
+.card h3{margin:0 0 8px;font-size:16px}
+.row{display:flex;justify-content:space-between;padding:3px 0;font-size:15px}
+.row b{font-size:22px}
+.unit{font-size:12px;color:#666}
+.off{color:#999}
+.box{background:#fff;border-radius:8px;padding:14px 16px;margin-top:12px;box-shadow:0 1px 3px #0002}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+button{border:1px solid #bbb;background:#fff;border-radius:6px;padding:5px 12px;cursor:pointer}
+button.on{background:#1f2937;color:#fff;border-color:#1f2937}
+.legend span{display:inline-block;margin-right:14px;font-size:14px}
+.legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:4px}
+svg{width:100%;height:auto}
+#time{color:#666;font-size:13px;margin-top:10px}
+#time.warn{color:#b91c1c;font-weight:bold}
+.note{color:#666;font-size:13px;margin-top:8px}
+a{color:#2563eb}
+.guide table{border-collapse:collapse;width:100%;font-size:14px;margin-top:6px}
+.guide th,.guide td{border-bottom:1px solid #e5e7eb;padding:7px 8px;text-align:left}
+.guide th{background:#f3f4f6;font-weight:bold}
+.guide td:first-child{font-weight:bold;white-space:nowrap}
+.guide p{margin:6px 0;font-size:14px}
+</style></head><body>
+<header>センサーモニター</header>
+<main>
+<div id="time">読み込み中…</div>
+<div class="ctl" id="ranges" style="margin-top:10px"></div>
+
+<h2 class="sec">粉塵</h2>
+<div class="cards">
+ <div class="card"><h3>SPS30</h3><div id="sps"></div></div>
+ <div class="card"><h3>HM3301</h3><div id="hm"></div></div>
+</div>
+<div class="box guide">
+ <h3 style="margin:0 0 4px;font-size:16px">数値の見方</h3>
+ <p>単位の <b>µg/m³</b> は、空気1m³の中にある粉塵の重さです。<b>数字が大きいほど、ほこりが多い</b>ことを表します。</p>
+ <table>
+  <tr><th>表示</th><th>何の量か</th><th>主なもの</th></tr>
+  <tr><td>PM1.0</td><td>大きさ1µm以下のとても細かい粒</td><td>煙など</td></tr>
+  <tr><td>PM2.5</td><td>大きさ2.5µm以下の細かい粒。<b>一番よく使われる目安</b></td><td>細かいほこり、排気ガスなど</td></tr>
+  <tr><td>PM4.0</td><td>大きさ4µm以下の粒（SPS30だけ）</td><td>ほこりなど</td></tr>
+  <tr><td>PM10</td><td>大きさ10µm以下の粒</td><td>砂ぼこり、花粉の一部など</td></tr>
+ </table>
+ <p class="note">※ 1µm（マイクロメートル）は1mmの1000分の1です。<br>
+ ※ SPS30のPM4.0とPM10は、細かい粒の測定から計算した推定値です。比べるときはPM1.0とPM2.5を見るのが確実です。<br>
+ ※ 値はそれぞれ「その大きさ以下の粒すべて」の量なので、PM10にはPM2.5の分も含まれます。</p>
+</div>
+<div class="box">
+ <div class="ctl" id="items"></div>
+ <div class="legend"><span><i style="background:#2563eb"></i>SPS30</span><span><i style="background:#ea580c"></i>HM3301</span></div>
+ <svg id="dustChart" viewBox="0 0 800 320"></svg>
+ <div><a href="data.csv">粉塵のCSVをダウンロード（直近7日分、5秒ごと）</a></div>
+</div>
+
+<h2 class="sec">騒音</h2>
+<div class="cards">
+ <div class="card"><h3>USBマイク</h3><div id="noise"></div></div>
+</div>
+<div class="box">
+ <div class="legend"><span><i style="background:#7c3aed"></i>1分平均</span><span><i style="background:#c4b5fd"></i>1分の最大</span></div>
+ <svg id="noiseChart" viewBox="0 0 800 320"></svg>
+ <div><a href="noise.csv">騒音のCSVをダウンロード（直近7日分、1分ごと）</a></div>
+ <div class="note">騒音の値は騒音計で補正していない参考値です。大きさの変化を比べる目安として見てください。</div>
+</div>
+
+<div class="note">ラズパイが5分ごとにデータを送っています。グラフは1分ごとの値です。</div>
+</main>
+<script>
+const ITEMS = {pm1: ["PM1.0", 0, 0], pm25: ["PM2.5", 1, 1], pm10: ["PM10", 3, 2]};
+const RANGES = [[60, "1時間"], [360, "6時間"], [1440, "24時間"]];
+let item = "pm25", minutes = 360, data = null;
+
+function buttons(id, list, current, set) {
+  const el = document.getElementById(id);
+  el.innerHTML = "";
+  list.forEach(([key, label]) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    if (key === current) b.className = "on";
+    b.onclick = () => { set(key); draw(); };
+    el.appendChild(b);
+  });
+}
+
+function card(id, values, labels, unit) {
+  const el = document.getElementById(id);
+  if (!values) { el.innerHTML = '<div class="off">データなし</div>'; return; }
+  el.innerHTML = labels.map((l, i) =>
+    `<div class="row"><span>${l}</span><span><b>${values[i]}</b> <span class="unit">${unit}</span></span></div>`
+  ).join("");
+}
+
+// series: [[[t, v], ...], 色]... を折れ線で描く
+function chart(svgId, series, unit, zeroBase) {
+  const W = 800, H = 320, L = 50, R = 20, T = 10, B = 30;
+  const end = data.updated, t0 = end - minutes * 60000;
+  series = series.map(([pts, c]) => [pts.filter(p => p[0] >= t0 && p[1] != null), c]);
+  const all = series.flatMap(([pts]) => pts.map(p => p[1]));
+  let ymin, ymax;
+  if (zeroBase) {
+    ymin = 0;
+    ymax = Math.max(10, ...all);
+    const step = Math.pow(10, Math.floor(Math.log10(ymax)));
+    ymax = Math.ceil(ymax / step) * step;
+  } else {
+    ymin = all.length ? Math.floor(Math.min(...all) / 10) * 10 : 30;
+    ymax = all.length ? Math.ceil(Math.max(...all) / 10) * 10 : 80;
+    if (ymax - ymin < 20) ymax = ymin + 20;
+  }
+  const x = t => L + (t - t0) / (end - t0) * (W - L - R);
+  const y = v => H - B - (v - ymin) / (ymax - ymin) * (H - T - B);
+  let s = "";
+  for (let i = 0; i <= 5; i++) {
+    const v = ymin + (ymax - ymin) * i / 5, yy = y(v);
+    s += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="#e5e7eb"/>`;
+    s += `<text x="${L - 6}" y="${yy + 4}" font-size="12" text-anchor="end" fill="#666">${+v.toFixed(1)}</text>`;
+  }
+  for (let i = 0; i <= 4; i++) {
+    const t = t0 + (end - t0) * i / 4, d = new Date(t);
+    const label = d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0");
+    const anchor = i === 0 ? "start" : i === 4 ? "end" : "middle";
+    s += `<text x="${x(t)}" y="${H - 8}" font-size="12" text-anchor="${anchor}" fill="#666">${label}</text>`;
+  }
+  series.forEach(([pts, color]) => {
+    if (pts.length < 2) return;
+    const p = pts.map(([t, v]) => `${x(t).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+    s += `<polyline fill="none" stroke="${color}" stroke-width="2" points="${p}"/>`;
+  });
+  s += `<text x="${L + 4}" y="${T + 12}" font-size="12" fill="#666">${unit}</text>`;
+  document.getElementById(svgId).innerHTML = s;
+}
+
+function lastWith(rows, key) {
+  for (let i = rows.length - 1; i >= 0; i--) if (rows[i][key]) return rows[i][key];
+  return null;
+}
+
+function draw() {
+  buttons("ranges", RANGES, minutes, k => minutes = k);
+  buttons("items", Object.entries(ITEMS).map(([k, v]) => [k, v[0]]), item, k => item = k);
+  if (!data) return;
+  const rows = data.rows;
+  card("sps", lastWith(rows, "sps"), ["PM1.0", "PM2.5", "PM4.0", "PM10"], "µg/m³");
+  card("hm", lastWith(rows, "hm"), ["PM1.0", "PM2.5", "PM10"], "µg/m³");
+  card("noise", lastWith(rows, "noise"), ["直近1分の平均", "直近1分の最大"], "dB");
+  const el = document.getElementById("time");
+  if (!data.updated) {
+    el.textContent = "まだデータがありません（ラズパイからの送信待ち）";
+    el.className = "warn";
+    return;
+  }
+  const old = Date.now() - data.updated > 20 * 60000;
+  el.textContent = "最終更新：" + new Date(data.updated).toLocaleString("ja-JP")
+    + (old ? "（20分以上更新がありません。ラズパイを確認してください）" : "");
+  el.className = old ? "warn" : "";
+  const [, si, hi] = ITEMS[item];
+  chart("dustChart", [
+    [rows.filter(r => r.sps).map(r => [r.t, r.sps[si]]), "#2563eb"],
+    [rows.filter(r => r.hm).map(r => [r.t, r.hm[hi]]), "#ea580c"],
+  ], "µg/m³", true);
+  chart("noiseChart", [
+    [rows.filter(r => r.noise).map(r => [r.t, r.noise[1]]), "#c4b5fd"],
+    [rows.filter(r => r.noise).map(r => [r.t, r.noise[0]]), "#7c3aed"],
+  ], "dB", false);
+}
+
+async function load() {
+  try {
+    data = await (await fetch("data.json?ts=" + Date.now(), {cache: "no-store"})).json();
+  } catch (e) {
+    document.getElementById("time").textContent = "データを読み込めませんでした";
+  }
+  draw();
+}
+draw();
+load();
+setInterval(load, 60000);
+</script></body></html>
