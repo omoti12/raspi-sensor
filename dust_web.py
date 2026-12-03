@@ -1,0 +1,261 @@
+# 粉塵センサー（SPS30・HM3301）の値をブラウザで見られるようにする
+# 起動：python3 ~/raspi-sensor/dust_web.py
+# 表示：http://sanngou.local:8002
+# 記録：dust_log.csv（画面の「CSVをダウンロード」からも取れる）
+# どちらかのセンサーがつながっていなくても、つながっている方だけで動く。
+import csv
+import datetime
+import fcntl
+import json
+import os
+import threading
+import time
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+PORT = 8002
+INTERVAL = 5  # 何秒ごとに測るか
+LOG = os.path.expanduser("~/dust_log.csv")
+KEEP = int(24 * 3600 / INTERVAL)  # 画面用に24時間分を覚えておく
+
+history = deque(maxlen=KEEP)
+lock = threading.Lock()
+
+
+class HM3301:
+    """Grove HM3301（I2C 0x40）。追加ライブラリなしで読む。"""
+
+    def __init__(self, bus="/dev/i2c-1", addr=0x40):
+        self.fd = os.open(bus, os.O_RDWR)
+        fcntl.ioctl(self.fd, 0x0703, addr)
+        os.write(self.fd, bytes([0x88]))  # I2C モードを有効にする
+        time.sleep(0.1)
+
+    def read(self):
+        """(PM1.0, PM2.5, PM10) を μg/m³ で返す。読めなければ None。"""
+        d = os.read(self.fd, 29)
+        if len(d) != 29 or (sum(d[:28]) & 0xFF) != d[28]:
+            return None
+        return tuple(d[i] << 8 | d[i + 1] for i in (10, 12, 14))
+
+
+def open_sensors():
+    sps = hm = None
+    try:
+        from sps30 import SPS30
+        sps = SPS30()
+        sps.start()
+        print("SPS30：接続しました")
+    except Exception as e:
+        print(f"SPS30：使えません（{e}）")
+    try:
+        hm = HM3301()
+        print("HM3301：接続しました")
+    except Exception as e:
+        print(f"HM3301：使えません（{e}）")
+    return sps, hm
+
+
+def measure_loop(sps, hm):
+    new_file = not os.path.exists(LOG)
+    with open(LOG, "a", newline="") as f:
+        if new_file:
+            csv.writer(f).writerow([
+                "日時",
+                "SPS30_PM1.0", "SPS30_PM2.5", "SPS30_PM4.0", "SPS30_PM10",
+                "HM3301_PM1.0", "HM3301_PM2.5", "HM3301_PM10"])
+    time.sleep(3)
+    while True:
+        s = h = None
+        if sps:
+            try:
+                v = sps.read()
+                s = [round(x, 1) for x in v] if v else None
+            except Exception as e:
+                print(f"SPS30 読み取りエラー：{e}")
+        if hm:
+            try:
+                v = hm.read()
+                h = list(v) if v else None
+            except Exception as e:
+                print(f"HM3301 読み取りエラー：{e}")
+        now = datetime.datetime.now()
+        with lock:
+            history.append({"t": int(now.timestamp() * 1000), "sps": s, "hm": h})
+        with open(LOG, "a", newline="") as f:
+            csv.writer(f).writerow(
+                [now.strftime("%Y-%m-%d %H:%M:%S")]
+                + (s if s else [""] * 4) + (h if h else [""] * 3))
+        time.sleep(INTERVAL)
+
+
+PAGE = """<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>粉塵モニター</title>
+<style>
+body{margin:0;font-family:sans-serif;background:#f5f6f8;color:#222}
+header{background:#1f2937;color:#fff;padding:12px 20px;font-size:20px}
+main{max-width:960px;margin:0 auto;padding:16px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.card{background:#fff;border-radius:8px;padding:14px 16px;box-shadow:0 1px 3px #0002}
+.card h2{margin:0 0 8px;font-size:16px}
+.row{display:flex;justify-content:space-between;padding:3px 0;font-size:15px}
+.row b{font-size:22px}
+.unit{font-size:12px;color:#666}
+.off{color:#999}
+.box{background:#fff;border-radius:8px;padding:14px 16px;margin-top:12px;box-shadow:0 1px 3px #0002}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+button{border:1px solid #bbb;background:#fff;border-radius:6px;padding:5px 12px;cursor:pointer}
+button.on{background:#1f2937;color:#fff;border-color:#1f2937}
+.legend span{display:inline-block;margin-right:14px;font-size:14px}
+.legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:4px}
+svg{width:100%;height:auto}
+#time{color:#666;font-size:13px;margin-top:6px}
+a{color:#2563eb}
+</style></head><body>
+<header>粉塵モニター</header>
+<main>
+<div class="cards">
+ <div class="card"><h2>SPS30</h2><div id="sps"></div></div>
+ <div class="card"><h2>HM3301</h2><div id="hm"></div></div>
+</div>
+<div id="time"></div>
+<div class="box">
+ <div class="ctl" id="items"></div>
+ <div class="ctl" id="ranges"></div>
+ <div class="legend"><span><i style="background:#2563eb"></i>SPS30</span><span><i style="background:#ea580c"></i>HM3301</span></div>
+ <svg id="chart" viewBox="0 0 800 320"></svg>
+ <div><a href="/csv">CSVをダウンロード</a></div>
+</div>
+</main>
+<script>
+const ITEMS = {pm1: ["PM1.0", 0, 0], pm25: ["PM2.5", 1, 1], pm10: ["PM10", 3, 2]};
+const RANGES = [[10, "10分"], [60, "1時間"], [360, "6時間"], [1440, "24時間"]];
+let item = "pm25", minutes = 60;
+
+function buttons(id, list, current, set) {
+  const el = document.getElementById(id);
+  el.innerHTML = "";
+  list.forEach(([key, label]) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    if (key === current) b.className = "on";
+    b.onclick = () => { set(key); draw(); update(); };
+    el.appendChild(b);
+  });
+}
+function draw() {
+  buttons("items", Object.entries(ITEMS).map(([k, v]) => [k, v[0]]), item, k => item = k);
+  buttons("ranges", RANGES, minutes, k => minutes = k);
+}
+
+function card(id, values, labels) {
+  const el = document.getElementById(id);
+  if (!values) { el.innerHTML = '<div class="off">データなし</div>'; return; }
+  el.innerHTML = labels.map((l, i) =>
+    `<div class="row"><span>${l}</span><span><b>${values[i]}</b> <span class="unit">µg/m³</span></span></div>`
+  ).join("");
+}
+
+function line(points, color) {
+  if (points.length < 2) return "";
+  return `<polyline fill="none" stroke="${color}" stroke-width="2" points="${points.join(" ")}"/>`;
+}
+
+function chart(rows) {
+  const W = 800, H = 320, L = 50, R = 10, T = 10, B = 30;
+  const now = Date.now(), t0 = now - minutes * 60000;
+  const [, si, hi] = ITEMS[item];
+  const sv = rows.filter(r => r.sps).map(r => [r.t, r.sps[si]]);
+  const hv = rows.filter(r => r.hm).map(r => [r.t, r.hm[hi]]);
+  let ymax = Math.max(10, ...sv.map(v => v[1]), ...hv.map(v => v[1]));
+  const step = Math.pow(10, Math.floor(Math.log10(ymax)));
+  ymax = Math.ceil(ymax / step) * step;
+  const x = t => L + (t - t0) / (now - t0) * (W - L - R);
+  const y = v => H - B - v / ymax * (H - T - B);
+  let s = "";
+  for (let i = 0; i <= 5; i++) {
+    const v = ymax * i / 5, yy = y(v);
+    s += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="#e5e7eb"/>`;
+    s += `<text x="${L - 6}" y="${yy + 4}" font-size="12" text-anchor="end" fill="#666">${+v.toFixed(1)}</text>`;
+  }
+  for (let i = 0; i <= 4; i++) {
+    const t = t0 + (now - t0) * i / 4, d = new Date(t);
+    const label = d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0");
+    s += `<text x="${x(t)}" y="${H - 8}" font-size="12" text-anchor="middle" fill="#666">${label}</text>`;
+  }
+  s += line(sv.map(([t, v]) => `${x(t).toFixed(1)},${y(v).toFixed(1)}`), "#2563eb");
+  s += line(hv.map(([t, v]) => `${x(t).toFixed(1)},${y(v).toFixed(1)}`), "#ea580c");
+  s += `<text x="${L}" y="${T + 12}" font-size="12" fill="#666">µg/m³</text>`;
+  document.getElementById("chart").innerHTML = s;
+}
+
+async function update() {
+  try {
+    const rows = await (await fetch("/data?min=" + minutes)).json();
+    const last = rows[rows.length - 1] || {};
+    card("sps", last.sps, ["PM1.0", "PM2.5", "PM4.0", "PM10"]);
+    card("hm", last.hm, ["PM1.0", "PM2.5", "PM10"]);
+    document.getElementById("time").textContent =
+      last.t ? "最終更新：" + new Date(last.t).toLocaleString("ja-JP") : "測定待ち…";
+    chart(rows);
+  } catch (e) {
+    document.getElementById("time").textContent = "ラズパイに接続できません";
+  }
+}
+draw();
+update();
+setInterval(update, 5000);
+</script></body></html>"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, body, ctype, extra=None):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        if url.path in ("/", "/index.html"):
+            self.send(PAGE.encode(), "text/html; charset=utf-8")
+        elif url.path == "/data":
+            minutes = int(parse_qs(url.query).get("min", ["60"])[0])
+            since = (time.time() - minutes * 60) * 1000
+            with lock:
+                rows = [r for r in history if r["t"] >= since]
+            self.send(json.dumps(rows).encode(), "application/json")
+        elif url.path == "/csv":
+            with open(LOG, "rb") as f:
+                # Excelで文字化けしないよう、先頭にBOMを付ける
+                body = b"\xef\xbb\xbf" + f.read()
+            self.send(body, "text/csv; charset=utf-8",
+                      {"Content-Disposition": 'attachment; filename="dust_log.csv"'})
+        else:
+            self.send_error(404)
+
+    def log_message(self, *args):
+        pass
+
+
+if __name__ == "__main__":
+    sps, hm = open_sensors()
+    if not sps and not hm:
+        print("センサーが1つも見つかりません。接続を確認してください。")
+        raise SystemExit(1)
+    threading.Thread(target=measure_loop, args=(sps, hm), daemon=True).start()
+    print(f"http://sanngou.local:{PORT} をブラウザで開いてください（終了は Ctrl + C）")
+    try:
+        ThreadingHTTPServer(("", PORT), Handler).serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if sps:
+            sps.close()
