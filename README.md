@@ -46,6 +46,7 @@ git clone https://github.com/omoti12/raspi-sensor ~/raspi-sensor
 GitHub側では、Settings → Pages で Branch を `gh-pages`・`/(root)` にしておきます。
 
 ## プログラムを更新したとき
+公開ページ（`docs/index.html`）の変更は、`publish.py` が5分ごとに自動で取り込むので、何もしなくても反映されます。Pythonのプログラムを変えたときだけ、次を実行します。
 ```
 cd ~/raspi-sensor && git pull
 sudo systemctl restart dust-web noise dust-publish

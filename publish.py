@@ -78,6 +78,15 @@ def mean(values):
     return round(sum(v) / len(v), 1) if v else None
 
 
+def update_repo():
+    """ラズパイ上の raspi-sensor を最新にする（ページの変更が自動で反映される）。"""
+    try:
+        subprocess.run(["git", "-C", HERE, "pull", "-q", "--ff-only"],
+                       capture_output=True, timeout=60)
+    except Exception:
+        pass
+
+
 def build():
     now = datetime.datetime.now()
     graph_from = now - datetime.timedelta(hours=GRAPH_HOURS)
@@ -153,6 +162,7 @@ if __name__ == "__main__":
     while True:
         try:
             if os.path.exists(DUST_LOG) or os.path.exists(NOISE_LOG):
+                update_repo()
                 build()
                 push()
                 print(datetime.datetime.now().strftime("%H:%M"), "送信しました", flush=True)
