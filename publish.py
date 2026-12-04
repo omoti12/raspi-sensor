@@ -1,11 +1,13 @@
-# dust_web.py が記録した dust_log.csv を、5分ごとに GitHub Pages へ送る
+# 粉塵（dust_log.csv）と騒音（noise_log.csv）の記録を、5分ごとに GitHub Pages へ送る
 # 送り先：omoti12/raspi-sensor の gh-pages ブランチ
 # 表示：https://omoti12.github.io/raspi-sensor/
 # 準備：gh auth login でログイン済みであること（README の手順を参照）
 # gh-pages は毎回1つのコミットに上書きするので、履歴は増えない。
 import csv
 import datetime
+import io
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -13,11 +15,13 @@ import time
 
 REPO_URL = "https://github.com/omoti12/raspi-sensor.git"
 HERE = os.path.dirname(os.path.abspath(__file__))
-LOG = os.path.expanduser("~/dust_log.csv")
+DUST_LOG = os.path.expanduser("~/dust_log.csv")
+NOISE_LOG = os.path.expanduser("~/noise_log.csv")
 WORK = os.path.expanduser("~/raspi-sensor-pages")
-INTERVAL = 300   # 何秒ごとに送るか
-GRAPH_HOURS = 24  # グラフ用に送る時間（1分平均）
-CSV_DAYS = 7      # CSVに入れる日数（5秒ごとの生データ）
+INTERVAL = 300    # 何秒ごとに送るか
+GRAPH_HOURS = 24  # グラフ用に送る時間（1分ごとにまとめる）
+CSV_DAYS = 7      # CSVに入れる日数
+FMT = "%Y-%m-%d %H:%M:%S"
 
 
 def git(*args):
@@ -42,43 +46,91 @@ def to_float(s):
         return None
 
 
+def read_recent(path, max_bytes):
+    """記録ファイルの末尾だけを読む（ファイルが大きくなっても遅くならないように）。
+    (1行目の見出し, [(時刻, 行), ...]) を返す。"""
+    if not os.path.exists(path):
+        return None, []
+    with open(path, "rb") as f:
+        first = f.readline().decode("utf-8-sig", "replace")
+        size = os.path.getsize(path)
+        f.seek(max(0, size - max_bytes))
+        if f.tell() > 0:
+            f.readline()  # 途中から読んだ最初の行は捨てる
+        text = f.read().decode("utf-8", "replace")
+    header = next(csv.reader([first]), None)
+    rows = []
+    for line in csv.reader(io.StringIO(text)):
+        try:
+            rows.append((datetime.datetime.strptime(line[0], FMT), line))
+        except (ValueError, IndexError):
+            continue
+    try:  # 見出しが無いファイル（noise_log.csv）は1行目もデータ
+        datetime.datetime.strptime(header[0], FMT)
+        header = None
+    except (ValueError, IndexError, TypeError):
+        pass
+    return header, rows
+
+
+def mean(values):
+    v = [x for x in values if x is not None]
+    return round(sum(v) / len(v), 1) if v else None
+
+
 def build():
     now = datetime.datetime.now()
     graph_from = now - datetime.timedelta(hours=GRAPH_HOURS)
     csv_from = now - datetime.timedelta(days=CSV_DAYS)
-    header, raw, minutes = None, [], {}
-    with open(LOG, encoding="utf-8-sig", newline="") as f:
-        for line in csv.reader(f):
-            if header is None:
-                header = line
-                continue
-            try:
-                t = datetime.datetime.strptime(line[0], "%Y-%m-%d %H:%M:%S")
-            except (ValueError, IndexError):
-                continue
-            if t >= csv_from:
-                raw.append(line)
-            if t >= graph_from:
-                vals = [to_float(v) for v in (line[1:8] + [""] * 7)[:7]]
-                minutes.setdefault(t.replace(second=0), []).append(vals)
+    minutes = {}
+
+    # 粉塵：1分ごとの平均
+    dust_header, dust = read_recent(DUST_LOG, 15_000_000)
+    dust_raw = []
+    for t, line in dust:
+        if t >= csv_from:
+            dust_raw.append(line)
+        if t >= graph_from:
+            vals = [to_float(v) for v in (line[1:8] + [""] * 7)[:7]]
+            minutes.setdefault(t.replace(second=0), {"d": [], "n": []})["d"].append(vals)
+
+    # 騒音：1分ごとの平均（音のエネルギーで平均＝Leq）と最大
+    _, noise = read_recent(NOISE_LOG, 25_000_000)
+    noise_min = {}
+    for t, line in noise:
+        db = to_float(line[1]) if len(line) > 1 else None
+        if db is None or t < csv_from:
+            continue
+        noise_min.setdefault(t.replace(second=0), []).append(db)
+    noise_rows = []
+    for t in sorted(noise_min):
+        v = noise_min[t]
+        leq = round(10 * math.log10(sum(10 ** (x / 10) for x in v) / len(v)), 1)
+        noise_rows.append((t, leq, round(max(v), 1)))
+        if t >= graph_from:
+            minutes.setdefault(t, {"d": [], "n": []})["n"] = [leq, round(max(v), 1)]
 
     rows = []
     for t in sorted(minutes):
-        cols = list(zip(*minutes[t]))
-        avg = []
-        for c in cols:
-            v = [x for x in c if x is not None]
-            avg.append(round(sum(v) / len(v), 1) if v else None)
-        sps = avg[0:4] if any(v is not None for v in avg[0:4]) else None
-        hm = avg[4:7] if any(v is not None for v in avg[4:7]) else None
-        rows.append({"t": int(t.timestamp() * 1000), "sps": sps, "hm": hm})
+        m = minutes[t]
+        sps = hm = None
+        if m["d"]:
+            avg = [mean(c) for c in zip(*m["d"])]
+            sps = avg[0:4] if any(v is not None for v in avg[0:4]) else None
+            hm = avg[4:7] if any(v is not None for v in avg[4:7]) else None
+        rows.append({"t": int(t.timestamp() * 1000), "sps": sps, "hm": hm,
+                     "noise": m["n"] or None})
 
     with open(os.path.join(WORK, "data.json"), "w", encoding="utf-8") as f:
         json.dump({"updated": int(now.timestamp() * 1000), "rows": rows}, f)
     with open(os.path.join(WORK, "data.csv"), "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
-        w.writerow(header or [])
-        w.writerows(raw)
+        w.writerow(dust_header or ["日時"])
+        w.writerows(dust_raw)
+    with open(os.path.join(WORK, "noise.csv"), "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["日時", "騒音_1分平均(dB)", "騒音_1分最大(dB)"])
+        w.writerows([[t.strftime("%Y-%m-%d %H:%M"), a, b] for t, a, b in noise_rows])
     shutil.copy(os.path.join(HERE, "docs", "index.html"), os.path.join(WORK, "index.html"))
     open(os.path.join(WORK, ".nojekyll"), "w").close()
 
@@ -100,12 +152,12 @@ if __name__ == "__main__":
     print("5分ごとに GitHub Pages へ送ります（終了は Ctrl + C）", flush=True)
     while True:
         try:
-            if os.path.exists(LOG):
+            if os.path.exists(DUST_LOG) or os.path.exists(NOISE_LOG):
                 build()
                 push()
                 print(datetime.datetime.now().strftime("%H:%M"), "送信しました", flush=True)
             else:
-                print("dust_log.csv がまだありません（dust_web.py を先に動かしてください）", flush=True)
+                print("記録ファイルがまだありません（dust_web.py / noise.py を先に動かしてください）", flush=True)
         except subprocess.CalledProcessError as e:
             print("送信エラー：", (e.stderr or "").strip(), flush=True)
         except Exception as e:

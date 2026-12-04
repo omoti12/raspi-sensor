@@ -34,7 +34,7 @@
 | `pm25.py` | HM3301でPM1.0/2.5/10を2秒ごとに表示・`pm25_log.csv` に記録（標準ライブラリのみ） | — |
 | `sps30.py` | SPS30でPM1.0/2.5/4.0/10を5秒ごとに表示・`sps30_log.csv` に記録。`SPS30` クラスは dust_web.py からも使う | — |
 | `dust_web.py` | SPS30とHM3301を5秒ごとに測って `dust_log.csv` に記録し、ブラウザで現在値とグラフを表示（片方だけでも動く） | http://sanngou.local:8002 |
-| `publish.py` | `dust_log.csv` を5分ごとに gh-pages ブランチへ強制プッシュ（1コミットに上書き）。グラフ用は直近24時間の1分平均、CSVは直近7日の生データ | https://omoti12.github.io/raspi-sensor/ |
+| `publish.py` | `dust_log.csv` と `noise_log.csv` を5分ごとに gh-pages ブランチへ強制プッシュ（1コミットに上書き）。グラフ用は直近24時間の1分平均、CSVは直近7日の生データ | https://omoti12.github.io/raspi-sensor/ |
 | `noise.py` | 騒音測定。`arecord` で録音し、numpyで1秒ごとの音量を計算して表示・`noise_log.csv` に記録 | — |
 
 注意：カメラは同時に1つのプログラムしか使えない（`Device or resource busy` のときは `pkill -f stream.py` など）。
@@ -51,7 +51,8 @@
 - センサー：SPS30（動作確認済み）、HM3301（I2Cで認識済み）。PMS5003は未注文。
 - SPS30のPM4.0/PM10は細かい粒からの推定値なので、比べるのはPM1.0とPM2.5が中心。
 - 本人の希望でリポジトリを公開にし、GitHub Pages（gh-pages ブランチ、表示ページは `docs/index.html`）でどこからでも見られるようにした。測定データは誰でも見られる。
-- 常時動かす：`setup_dust.sh` で systemd の `dust-web`（測定）と `dust-publish`（送信）を登録。
+- 常時動かす：`setup_dust.sh` で systemd の `dust-web`（粉塵）・`noise`（騒音）・`dust-publish`（送信）を登録。
+- 公開ページには騒音も表示（1分ごとのLeqと最大、`noise.csv` は1分ごと7日分）。記録ファイルは末尾だけ読むので大きくなっても遅くならない。
 - ラズパイの GitHub ログインは `BROWSER=echo gh auth login -p https -w --insecure-storage`（systemd から使えるようトークンをファイル保存）。メールの確認コードは届かなかったので、2段階認証アプリのコードを使う。
 - 2台で手前・後ろを同時に測るなら、先に同じ場所に並べて2台の差を確認する必要がある（本人にはまだどちらの方法か未決定）。
 

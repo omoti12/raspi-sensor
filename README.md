@@ -2,7 +2,7 @@
 
 Raspberry Pi 5 につないだセンサーで、粉塵・騒音などを測るプログラム集です。
 
-**粉塵モニター（公開ページ）：https://omoti12.github.io/raspi-sensor/**
+**センサーモニター（公開ページ、粉塵・騒音）：https://omoti12.github.io/raspi-sensor/**
 
 ## できること
 | 測るもの | センサー | プログラム |
@@ -10,14 +10,17 @@ Raspberry Pi 5 につないだセンサーで、粉塵・騒音などを測る�
 | 粉塵（PM1.0 / PM2.5 / PM4.0 / PM10） | Sensirion SPS30（USB評価キット SEK-SPS30） | `sps30.py` |
 | 粉塵（PM1.0 / PM2.5 / PM10） | Seeed Grove HM3301 | `pm25.py` |
 | 粉塵の常時記録・グラフ表示 | 上の2台（片方だけでも動く） | `dust_web.py`・`publish.py` |
-| 騒音（参考値） | USBマイク | `noise.py` |
+| 騒音（参考値）の常時記録 | USBマイク | `noise.py` |
 
-## 粉塵モニターのしくみ
-1. `dust_web.py` が5秒ごとに測って `~/dust_log.csv` に記録します。同じLAN内なら http://sanngou.local:8002 で見られます。
-2. `publish.py` が5分ごとに、記録を `gh-pages` ブランチへ送ります。
-3. GitHub Pages（`docs/index.html`）がそのデータを表示します。どこからでも見られます。
+## 公開ページのしくみ
+1. `dust_web.py` が粉塵を5秒ごとに測って `~/dust_log.csv` に記録します。同じLAN内なら http://sanngou.local:8002 で見られます。
+2. `noise.py` が騒音を1秒ごとに測って `~/noise_log.csv` に記録します。
+3. `publish.py` が5分ごとに、両方の記録を `gh-pages` ブランチへ送ります。
+4. GitHub Pages（`docs/index.html`）がそのデータを表示します。どこからでも見られます。
 
-- グラフは直近24時間の1分平均、CSVは直近7日分（5秒ごと）です。
+- グラフは直近24時間を1分ごとにまとめたものです。騒音は1分間の平均（音のエネルギーで平均）と最大を表示します。
+- CSVは直近7日分です（粉塵は5秒ごと、騒音は1分ごと）。
+- 騒音の値は騒音計で補正していない参考値です（`noise.py` の `OFFSET` で補正できます）。
 - `gh-pages` は毎回1つのコミットに上書きするので、履歴は増えません。
 - **このリポジトリは公開です。測定データは誰でも見られます。**
 
@@ -45,12 +48,12 @@ GitHub側では、Settings → Pages で Branch を `gh-pages`・`/(root)` に�
 ## プログラムを更新したとき
 ```
 cd ~/raspi-sensor && git pull
-sudo systemctl restart dust-web dust-publish
+sudo systemctl restart dust-web noise dust-publish
 ```
 
 ## 動いているか確認する
 ```
-systemctl status dust-web dust-publish
+systemctl status dust-web noise dust-publish
 journalctl -u dust-publish -n 20
 ```
 
@@ -63,7 +66,7 @@ python3 ~/raspi-sensor/pm25.py     # HM3301
 python3 ~/raspi-sensor/noise.py    # 騒音
 ```
 
-自動起動中の粉塵モニターとセンサーを取り合うので、試す前に `sudo systemctl stop dust-web` で止めてください。
+自動起動中の粉塵モニターとセンサーやマイクを取り合うので、試す前に `sudo systemctl stop dust-web noise` で止めてください。
 
 ## ファイル
 | ファイル | 内容 |
@@ -72,6 +75,6 @@ python3 ~/raspi-sensor/noise.py    # 騒音
 | `publish.py` | 記録を GitHub Pages へ送る |
 | `docs/index.html` | 公開ページ |
 | `sps30.py` / `pm25.py` | 粉塵センサー単体の読み取り |
-| `noise.py` | 騒音測定 |
+| `noise.py` | 騒音の測定・記録 |
 | `setup_dust.sh` / `systemd/` | 自動起動の設定 |
 | `CLAUDE.md` | 作業の引き継ぎメモ |

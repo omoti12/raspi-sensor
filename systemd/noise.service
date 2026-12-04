@@ -1,0 +1,14 @@
+[Unit]
+Description=騒音測定（USBマイク、noise_log.csv に記録）
+After=sound.target
+
+[Service]
+User=sanngouki
+WorkingDirectory=/home/sanngouki/raspi-sensor
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /home/sanngouki/raspi-sensor/noise.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
