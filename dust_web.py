@@ -3,6 +3,7 @@
 # 表示：http://sanngou.local:8002
 # 記録：dust_log.csv（画面の「CSVをダウンロード」からも取れる）
 # どちらかのセンサーがつながっていなくても、つながっている方だけで動く。
+# センサーを抜いても止まらず、挿し直せば自動でつなぎ直す。
 import csv
 import datetime
 import fcntl
@@ -14,10 +15,14 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+from safelog import Appender
+
 PORT = 8002
 INTERVAL = 5  # 何秒ごとに測るか
 LOG = os.path.expanduser("~/dust_log.csv")
 KEEP = int(24 * 3600 / INTERVAL)  # 画面用に24時間分を覚えておく
+RETRY = 30     # センサーが外れているとき、何秒ごとにつなぎ直しを試すか
+MAX_FAIL = 3   # 何回続けて読めなかったら「外れた」とみなすか
 
 history = deque(maxlen=KEEP)
 lock = threading.Lock()
@@ -32,6 +37,12 @@ class HM3301:
         os.write(self.fd, bytes([0x88]))  # I2C モードを有効にする
         time.sleep(0.1)
 
+    def close(self):
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+
     def read(self):
         """(PM1.0, PM2.5, PM10) を μg/m³ で返す。読めなければ None。"""
         d = os.read(self.fd, 29)
@@ -40,21 +51,26 @@ class HM3301:
         return tuple(d[i] << 8 | d[i + 1] for i in (10, 12, 14))
 
 
-def open_sensors():
-    sps = hm = None
+def open_sps():
     try:
         from sps30 import SPS30
         sps = SPS30()
         sps.start()
-        print("SPS30：接続しました")
+        print("SPS30：接続しました", flush=True)
+        return sps
     except Exception as e:
-        print(f"SPS30：使えません（{e}）")
+        print(f"SPS30：使えません（{e}）", flush=True)
+        return None
+
+
+def open_hm():
     try:
         hm = HM3301()
-        print("HM3301：接続しました")
+        print("HM3301：接続しました", flush=True)
+        return hm
     except Exception as e:
-        print(f"HM3301：使えません（{e}）")
-    return sps, hm
+        print(f"HM3301：使えません（{e}）", flush=True)
+        return None
 
 
 HEADER = ["日時",
@@ -65,52 +81,91 @@ HEADER = ["日時",
 
 
 def ensure_header():
-    """記録ファイルの見出しを最新にする（個数の列を足す前のファイルにも対応）。"""
+    """記録ファイルの見出しを最新にする（個数の列を足す前のファイルにも対応）。
+    書き換えは一時ファイルに書いてから入れ替えるので、途中で電源が切れても元のファイルは残る。"""
     if not os.path.exists(LOG):
-        with open(LOG, "w", newline="") as f:
-            csv.writer(f).writerow(HEADER)
+        write_header_file([])
         return
     with open(LOG, encoding="utf-8", errors="replace") as f:
-        first = f.readline().strip()
+        first = f.readline().strip().lstrip("\ufeff")
     if first == ",".join(HEADER):
         return
     with open(LOG, encoding="utf-8", errors="replace") as f:
         lines = f.readlines()
-    if lines and lines[0].startswith("日時"):
+    if lines and lines[0].lstrip("\ufeff").startswith("日時"):
         lines = lines[1:]
+    write_header_file(lines)
+
+
+def write_header_file(lines):
     tmp = LOG + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="") as f:
         csv.writer(f).writerow(HEADER)
         f.writelines(lines)
+        f.flush()
+        os.fsync(f.fileno())
     os.replace(tmp, LOG)
 
 
-def measure_loop(sps, hm):
+def measure_loop():
     ensure_header()
-    time.sleep(3)
+    log = Appender(LOG)
+    sps = hm = None
+    sps_fail = hm_fail = 0
+    sps_try = hm_try = 0.0
     while True:
+        now_s = time.time()
+        # 外れているセンサーは、RETRY 秒ごとにつなぎ直しを試す
+        if sps is None and now_s - sps_try >= RETRY:
+            sps_try = now_s
+            sps = open_sps()
+            sps_fail = 0
+            if sps:
+                time.sleep(3)
+        if hm is None and now_s - hm_try >= RETRY:
+            hm_try = now_s
+            hm = open_hm()
+            hm_fail = 0
+
         s = h = nc = None
         if sps:
             try:
                 v = sps.read_all()
                 s = [round(x, 1) for x in v[:4]] if v else None
                 nc = [round(x, 2) for x in v[4:9]] if v else None
+                sps_fail = 0
             except Exception as e:
-                print(f"SPS30 読み取りエラー：{e}")
+                sps_fail += 1
+                print(f"SPS30 読み取りエラー（{sps_fail}回目）：{e}", flush=True)
+                if sps_fail >= MAX_FAIL:
+                    print("SPS30：外れたとみなします。つなぎ直しを待ちます", flush=True)
+                    sps.close()
+                    sps, sps_try = None, time.time()
         if hm:
             try:
                 v = hm.read()
                 h = list(v) if v else None
+                hm_fail = 0
             except Exception as e:
-                print(f"HM3301 読み取りエラー：{e}")
+                hm_fail += 1
+                print(f"HM3301 読み取りエラー（{hm_fail}回目）：{e}", flush=True)
+                if hm_fail >= MAX_FAIL:
+                    print("HM3301：外れたとみなします。つなぎ直しを待ちます", flush=True)
+                    hm.close()
+                    hm, hm_try = None, time.time()
+
         now = datetime.datetime.now()
         with lock:
             history.append({"t": int(now.timestamp() * 1000), "sps": s, "hm": h})
-        with open(LOG, "a", newline="") as f:
-            csv.writer(f).writerow(
-                [now.strftime("%Y-%m-%d %H:%M:%S")]
-                + (s if s else [""] * 4) + (h if h else [""] * 3)
-                + (nc if nc else [""] * 5))
+        if s or h:  # どちらも読めなかった時刻は記録しない
+            try:
+                log.write([now.strftime("%Y-%m-%d %H:%M:%S")]
+                          + (s if s else [""] * 4) + (h if h else [""] * 3)
+                          + (nc if nc else [""] * 5))
+            except OSError as e:
+                print(f"記録エラー：{e}", flush=True)
+                log.close()
+                log = Appender(LOG)
         time.sleep(INTERVAL)
 
 
@@ -270,16 +325,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    sps, hm = open_sensors()
-    if not sps and not hm:
-        print("センサーが1つも見つかりません。接続を確認してください。")
-        raise SystemExit(1)
-    threading.Thread(target=measure_loop, args=(sps, hm), daemon=True).start()
-    print(f"http://sanngou.local:{PORT} をブラウザで開いてください（終了は Ctrl + C）")
+    threading.Thread(target=measure_loop, daemon=True).start()
+    print(f"http://sanngou.local:{PORT} をブラウザで開いてください（終了は Ctrl + C）", flush=True)
     try:
         ThreadingHTTPServer(("", PORT), Handler).serve_forever()
     except KeyboardInterrupt:
         pass
-    finally:
-        if sps:
-            sps.close()

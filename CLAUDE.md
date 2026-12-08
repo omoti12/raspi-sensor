@@ -53,6 +53,7 @@
 - 本人の希望でリポジトリを公開にし、GitHub Pages（gh-pages ブランチ、表示ページは `docs/index.html`）でどこからでも見られるようにした。測定データは誰でも見られる。
 - 常時動かす：`setup_dust.sh` で systemd の `dust-web`（粉塵）・`noise`（騒音）・`dust-publish`（送信）を登録。
 - 自動修復：`publish.py` が毎回 `git status` で確認し、`~/raspi-sensor-pages` が壊れていたら作り直し、`~/raspi-sensor` が壊れていたら clone し直して入れ替え（旧は `.broken`）、終了して systemd に再起動させる。CSVの NUL 文字は読み飛ばす。
+- 抜き差し・電源断対策：`safelog.py` の Appender で追記ごとに fsync（騒音は10行ごと）、起動時に末尾の NUL と途中で切れた行を修復。`dust_web.py` はセンサーが3回続けて読めなければ外れたとみなし、30秒ごとにつなぎ直す（起動時にセンサーが無くても終了しない）。SPS30 のポートは `/dev/serial/by-id/*` か `/dev/ttyUSB*` から自動で探す。
 - 粒の個数：SPS30の個数濃度（NC0.5〜NC10、個/cm³、0.3µm〜その大きさまでの累積）を `dust_log.csv` の9〜13列目に記録。公開ページでは1分平均を×1000で「空気1Lあたりの個数」にし、10分ごとに1分値10回分を**合計**（本人の希望）＋平均も表示。センサーの吸気量は非公開なので、実際に通った粒の総数ではない。HM3301は個数を出さない。
 - 公開ページには騒音も表示（1分ごとのLeqと最大、`noise.csv` は1分ごと7日分）。記録ファイルは末尾だけ読むので大きくなっても遅くならない。
 - ラズパイの GitHub ログインは `BROWSER=echo gh auth login -p https -w --insecure-storage`（systemd から使えるようトークンをファイル保存）。メールの確認コードは届かなかったので、2段階認証アプリのコードを使う。

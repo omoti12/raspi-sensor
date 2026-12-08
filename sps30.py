@@ -4,6 +4,7 @@
 # dust_web.py からは SPS30 クラスとして読み込んで使う。
 import csv
 import datetime
+import glob
 import os
 import struct
 import time
@@ -41,11 +42,19 @@ def _unstuff(data):
     return out
 
 
+def find_port():
+    """SPS30 のシリアルポートを探す（抜き差しで ttyUSB1 などに変わっても見つける）。"""
+    ports = sorted(glob.glob("/dev/serial/by-id/*")) + sorted(glob.glob("/dev/ttyUSB*"))
+    if not ports:
+        raise FileNotFoundError("SPS30 が見つかりません（USBを確認してください）")
+    return ports[0]
+
+
 class SPS30:
     """SHDLC（シリアル）で SPS30 とやりとりする。"""
 
-    def __init__(self, port=PORT):
-        self.ser = serial.Serial(port, 115200, timeout=2)
+    def __init__(self, port=None):
+        self.ser = serial.Serial(port or find_port(), 115200, timeout=2)
 
     def _cmd(self, cmd, data=b""):
         body = bytes([0x00, cmd, len(data)]) + data
@@ -82,12 +91,15 @@ class SPS30:
     def stop(self):
         try:
             self._cmd(0x01)
-        except RuntimeError:
+        except Exception:
             pass
 
     def close(self):
         self.stop()
-        self.ser.close()
+        try:
+            self.ser.close()
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
