@@ -52,6 +52,7 @@
 - SPS30のPM4.0/PM10は細かい粒からの推定値なので、比べるのはPM1.0とPM2.5が中心。
 - 本人の希望でリポジトリを公開にし、GitHub Pages（gh-pages ブランチ、表示ページは `docs/index.html`）でどこからでも見られるようにした。測定データは誰でも見られる。
 - 常時動かす：`setup_dust.sh` で systemd の `dust-web`（粉塵）・`noise`（騒音）・`dust-publish`（送信）を登録。
+- 自動修復：`publish.py` が毎回 `git status` で確認し、`~/raspi-sensor-pages` が壊れていたら作り直し、`~/raspi-sensor` が壊れていたら clone し直して入れ替え（旧は `.broken`）、終了して systemd に再起動させる。CSVの NUL 文字は読み飛ばす。
 - 公開ページには騒音も表示（1分ごとのLeqと最大、`noise.csv` は1分ごと7日分）。記録ファイルは末尾だけ読むので大きくなっても遅くならない。
 - ラズパイの GitHub ログインは `BROWSER=echo gh auth login -p https -w --insecure-storage`（systemd から使えるようトークンをファイル保存）。メールの確認コードは届かなかったので、2段階認証アプリのコードを使う。
 - 2台で手前・後ろを同時に測るなら、先に同じ場所に並べて2台の差を確認する必要がある（本人にはまだどちらの方法か未決定）。

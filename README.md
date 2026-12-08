@@ -52,6 +52,13 @@ cd ~/raspi-sensor && git pull
 sudo systemctl restart dust-web noise dust-publish
 ```
 
+## 壊れたときの自動修復
+停電などで作業用のファイルが壊れても、`publish.py` が5分ごとに確認して自動で直します。
+- 送信用の作業フォルダ（`~/raspi-sensor-pages`）が壊れたら、消して作り直します（中身は毎回作り直すので、データは失われません）。
+- `~/raspi-sensor` の git が壊れたら、GitHub から取り直して入れ替えます。壊れた方は `~/raspi-sensor.broken` に残します。
+- 記録ファイル（CSV）に壊れた行があっても、その行だけ飛ばして読みます。
+- プログラムが止まっても、systemd が10〜30秒後に自動で起動し直します。
+
 ## 動いているか確認する
 ```
 systemctl status dust-web noise dust-publish

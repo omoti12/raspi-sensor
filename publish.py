@@ -11,6 +11,7 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 import time
 
 REPO_URL = "https://github.com/omoti12/raspi-sensor.git"
@@ -29,9 +30,27 @@ def git(*args):
                           check=True, capture_output=True, text=True)
 
 
+def git_ok(path):
+    """そのフォルダの git が正常に使えるか。"""
+    if not os.path.isdir(os.path.join(path, ".git")):
+        return False
+    r = subprocess.run(["git", "-C", path, "status", "--porcelain"],
+                       capture_output=True, timeout=60)
+    return r.returncode == 0
+
+
+def reset_work():
+    """送信用の作業フォルダを消して作り直す（中身は毎回作り直すので消しても問題ない）。"""
+    print("送信用の作業フォルダが壊れているため、作り直します", flush=True)
+    shutil.rmtree(WORK, ignore_errors=True)
+    setup()
+
+
 def setup():
     if os.path.isdir(os.path.join(WORK, ".git")):
-        return
+        if git_ok(WORK):
+            return
+        shutil.rmtree(WORK, ignore_errors=True)
     os.makedirs(WORK, exist_ok=True)
     git("init", "-q", "-b", "gh-pages")
     git("remote", "add", "origin", REPO_URL)
@@ -57,8 +76,8 @@ def read_recent(path, max_bytes):
         f.seek(max(0, size - max_bytes))
         if f.tell() > 0:
             f.readline()  # 途中から読んだ最初の行は捨てる
-        text = f.read().decode("utf-8", "replace")
-    header = next(csv.reader([first]), None)
+        text = f.read().decode("utf-8", "replace").replace("\x00", "")
+    header = next(csv.reader([first.replace("\x00", "")]), None)
     rows = []
     for line in csv.reader(io.StringIO(text)):
         try:
@@ -79,12 +98,35 @@ def mean(values):
 
 
 def update_repo():
-    """ラズパイ上の raspi-sensor を最新にする（ページの変更が自動で反映される）。"""
+    """ラズパイ上の raspi-sensor を最新にする（ページの変更が自動で反映される）。
+    git が壊れていたら、取り直して入れ替える。"""
     try:
+        if not git_ok(HERE):
+            repair_repo()
+            return
         subprocess.run(["git", "-C", HERE, "pull", "-q", "--ff-only"],
                        capture_output=True, timeout=60)
-    except Exception:
-        pass
+    except Exception as e:
+        print("更新の確認でエラー：", e, flush=True)
+
+
+def repair_repo():
+    """壊れた ~/raspi-sensor を GitHub から取り直して入れ替える。
+    壊れた方は ~/raspi-sensor.broken に残す（前回の分は消す）。"""
+    print("raspi-sensor の git が壊れているため、GitHub から取り直します", flush=True)
+    new, old = HERE + ".new", HERE + ".broken"
+    shutil.rmtree(new, ignore_errors=True)
+    r = subprocess.run(["git", "clone", "-q", REPO_URL, new],
+                       capture_output=True, text=True, timeout=300)
+    if r.returncode != 0:
+        print("取り直しに失敗しました（次回また試します）：", r.stderr.strip(), flush=True)
+        shutil.rmtree(new, ignore_errors=True)
+        return
+    shutil.rmtree(old, ignore_errors=True)
+    os.rename(HERE, old)
+    os.rename(new, HERE)
+    print("取り直しました。新しいプログラムで動かし直します", flush=True)
+    sys.exit(0)  # systemd が自動で起動し直す
 
 
 def build():
@@ -145,6 +187,16 @@ def build():
 
 
 def push():
+    try:
+        commit()
+    except subprocess.CalledProcessError:
+        reset_work()
+        build()
+        commit()
+    git("push", "-q", "-f", "origin", "gh-pages")
+
+
+def commit():
     git("add", "-A")
     has_commit = subprocess.run(["git", "-C", WORK, "rev-parse", "HEAD"],
                                 capture_output=True).returncode == 0
@@ -153,7 +205,6 @@ def push():
         git("commit", "-q", "--amend", "-m", msg)
     else:
         git("commit", "-q", "-m", msg)
-    git("push", "-q", "-f", "origin", "gh-pages")
 
 
 if __name__ == "__main__":
@@ -163,6 +214,8 @@ if __name__ == "__main__":
         try:
             if os.path.exists(DUST_LOG) or os.path.exists(NOISE_LOG):
                 update_repo()
+                if not git_ok(WORK):
+                    reset_work()
                 build()
                 push()
                 print(datetime.datetime.now().strftime("%H:%M"), "送信しました", flush=True)
