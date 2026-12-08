@@ -64,12 +64,20 @@ class SPS30:
             pass
         self._cmd(0x00, bytes([0x01, 0x03]))  # 測定開始（float形式）
 
-    def read(self):
-        """(PM1.0, PM2.5, PM4.0, PM10) を μg/m³ で返す。新しい値がなければ None。"""
+    def read_all(self):
+        """10個の値を返す。新しい値がなければ None。
+        [0:4] 重さ PM1.0, PM2.5, PM4.0, PM10（μg/m³）
+        [4:9] 個数 NC0.5, NC1.0, NC2.5, NC4.0, NC10（個/cm³、0.3µm〜その大きさまでの粒の数）
+        [9]   代表的な粒の大きさ（µm）"""
         d = self._cmd(0x03)
         if len(d) != 40:
             return None
-        return struct.unpack(">10f", d)[:4]
+        return struct.unpack(">10f", d)
+
+    def read(self):
+        """(PM1.0, PM2.5, PM4.0, PM10) を μg/m³ で返す。新しい値がなければ None。"""
+        v = self.read_all()
+        return v[:4] if v else None
 
     def stop(self):
         try:

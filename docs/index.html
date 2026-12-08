@@ -30,6 +30,13 @@ a{color:#2563eb}
 .guide th{background:#f3f4f6;font-weight:bold}
 .guide td:first-child{font-weight:bold;white-space:nowrap}
 .guide p{margin:6px 0;font-size:14px}
+table.blocks{border-collapse:collapse;width:100%;font-size:14px}
+table.blocks th,table.blocks td{border-bottom:1px solid #e5e7eb;padding:6px 8px;text-align:right}
+table.blocks th:first-child,table.blocks td:first-child{text-align:left;white-space:nowrap}
+table.blocks th{background:#f3f4f6}
+table.blocks small{display:block;color:#888;font-size:11px}
+.scroll{max-height:360px;overflow:auto;margin-top:6px}
+.wip{color:#b45309;font-size:12px}
 </style></head><body>
 <header>センサーモニター</header>
 <main>
@@ -62,6 +69,23 @@ a{color:#2563eb}
  <div><a href="data.csv">粉塵のCSVをダウンロード（直近7日分、5秒ごと）</a></div>
 </div>
 
+<h2 class="sec">粒の個数（SPS30）</h2>
+<div class="cards">
+ <div class="card"><h3>直近1分（空気1Lあたり）</h3><div id="count"></div></div>
+</div>
+<div class="box">
+ <h3 style="margin:0 0 4px;font-size:16px">10分ごとの合計</h3>
+ <div class="note" style="margin-top:0">1分ごとの個数を記録し、10分ごとに10回分を足した値です（小さい文字は1分あたりの平均）。新しい順に並んでいます。</div>
+ <div class="scroll"><table class="blocks" id="blocks"></table></div>
+ <div style="margin-top:8px"><a href="count_10min.csv">10分ごとのCSV</a>　<a href="count_1min.csv">1分ごとのCSV</a>（直近7日分）</div>
+</div>
+<div class="box">
+ <div class="ctl" id="sizes"></div>
+ <div class="legend"><span><i style="background:#0d9488"></i>1分ごとの個数（空気1Lあたり）</span></div>
+ <svg id="countChart" viewBox="0 0 800 320"></svg>
+ <div class="note">「0.5µm以下」は、0.3µmから0.5µmまでの大きさの粒の数です（「2.5µm以下」なら0.3〜2.5µm）。個数を出せるのはSPS30だけです。</div>
+</div>
+
 <h2 class="sec">騒音</h2>
 <div class="cards">
  <div class="card"><h3>USBマイク</h3><div id="noise"></div></div>
@@ -78,7 +102,9 @@ a{color:#2563eb}
 <script>
 const ITEMS = {pm1: ["PM1.0", 0, 0], pm25: ["PM2.5", 1, 1], pm10: ["PM10", 3, 2]};
 const RANGES = [[60, "1時間"], [360, "6時間"], [1440, "24時間"]];
-let item = "pm25", minutes = 360, data = null;
+const SIZES = [[0, "0.5µm以下"], [1, "1.0µm以下"], [2, "2.5µm以下"], [3, "4.0µm以下"], [4, "10µm以下"]];
+let item = "pm25", minutes = 360, size = 0, data = null;
+const fmt = v => v == null ? "-" : Number(v).toLocaleString("ja-JP");
 
 function buttons(id, list, current, set) {
   const el = document.getElementById(id);
@@ -140,6 +166,23 @@ function chart(svgId, series, unit, zeroBase) {
   document.getElementById(svgId).innerHTML = s;
 }
 
+function blocksTable() {
+  const el = document.getElementById("blocks");
+  const t0 = data.updated - minutes * 60000;
+  const list = (data.blocks || []).filter(b => b.t >= t0 - 600000).slice().reverse();
+  if (!list.length) { el.innerHTML = '<tr><td class="off">データなし</td></tr>'; return; }
+  const hm = t => { const d = new Date(t); return d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0"); };
+  let h = "<tr><th>時間帯</th>" + SIZES.map(s => `<th>${s[1]}</th>`).join("") + "</tr>";
+  list.forEach((b, i) => {
+    const wip = b.n >= 10 ? ""
+      : i === 0 && data.updated - b.t < 600000 ? `<span class="wip">（集計中 ${b.n}/10分）</span>`
+      : `<span class="wip">（データ ${b.n}分のみ）</span>`;
+    h += `<tr><td>${hm(b.t)}〜${hm(b.t + 600000)}${wip}</td>`
+      + b.sum.map((v, i) => `<td><b>${fmt(v)}</b><small>平均 ${fmt(b.avg[i])}</small></td>`).join("") + "</tr>";
+  });
+  el.innerHTML = h;
+}
+
 function lastWith(rows, key) {
   for (let i = rows.length - 1; i >= 0; i--) if (rows[i][key]) return rows[i][key];
   return null;
@@ -148,11 +191,15 @@ function lastWith(rows, key) {
 function draw() {
   buttons("ranges", RANGES, minutes, k => minutes = k);
   buttons("items", Object.entries(ITEMS).map(([k, v]) => [k, v[0]]), item, k => item = k);
+  buttons("sizes", SIZES, size, k => size = k);
   if (!data) return;
   const rows = data.rows;
   card("sps", lastWith(rows, "sps"), ["PM1.0", "PM2.5", "PM4.0", "PM10"], "µg/m³");
   card("hm", lastWith(rows, "hm"), ["PM1.0", "PM2.5", "PM10"], "µg/m³");
   card("noise", lastWith(rows, "noise"), ["直近1分の平均", "直近1分の最大"], "dB");
+  const c = lastWith(rows, "count");
+  card("count", c && c.map(fmt), SIZES.map(s => s[1]), "個");
+  blocksTable();
   const el = document.getElementById("time");
   if (!data.updated) {
     el.textContent = "まだデータがありません（ラズパイからの送信待ち）";
@@ -168,6 +215,9 @@ function draw() {
     [rows.filter(r => r.sps).map(r => [r.t, r.sps[si]]), "#2563eb"],
     [rows.filter(r => r.hm).map(r => [r.t, r.hm[hi]]), "#ea580c"],
   ], "µg/m³", true);
+  chart("countChart", [
+    [rows.filter(r => r.count).map(r => [r.t, r.count[size]]), "#0d9488"],
+  ], "個/L", true);
   chart("noiseChart", [
     [rows.filter(r => r.noise).map(r => [r.t, r.noise[1]]), "#c4b5fd"],
     [rows.filter(r => r.noise).map(r => [r.t, r.noise[0]]), "#7c3aed"],

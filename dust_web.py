@@ -57,21 +57,44 @@ def open_sensors():
     return sps, hm
 
 
+HEADER = ["日時",
+          "SPS30_PM1.0", "SPS30_PM2.5", "SPS30_PM4.0", "SPS30_PM10",
+          "HM3301_PM1.0", "HM3301_PM2.5", "HM3301_PM10",
+          "SPS30_NC0.5(個/cm3)", "SPS30_NC1.0(個/cm3)", "SPS30_NC2.5(個/cm3)",
+          "SPS30_NC4.0(個/cm3)", "SPS30_NC10(個/cm3)"]
+
+
+def ensure_header():
+    """記録ファイルの見出しを最新にする（個数の列を足す前のファイルにも対応）。"""
+    if not os.path.exists(LOG):
+        with open(LOG, "w", newline="") as f:
+            csv.writer(f).writerow(HEADER)
+        return
+    with open(LOG, encoding="utf-8", errors="replace") as f:
+        first = f.readline().strip()
+    if first == ",".join(HEADER):
+        return
+    with open(LOG, encoding="utf-8", errors="replace") as f:
+        lines = f.readlines()
+    if lines and lines[0].startswith("日時"):
+        lines = lines[1:]
+    tmp = LOG + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        csv.writer(f).writerow(HEADER)
+        f.writelines(lines)
+    os.replace(tmp, LOG)
+
+
 def measure_loop(sps, hm):
-    new_file = not os.path.exists(LOG)
-    with open(LOG, "a", newline="") as f:
-        if new_file:
-            csv.writer(f).writerow([
-                "日時",
-                "SPS30_PM1.0", "SPS30_PM2.5", "SPS30_PM4.0", "SPS30_PM10",
-                "HM3301_PM1.0", "HM3301_PM2.5", "HM3301_PM10"])
+    ensure_header()
     time.sleep(3)
     while True:
-        s = h = None
+        s = h = nc = None
         if sps:
             try:
-                v = sps.read()
-                s = [round(x, 1) for x in v] if v else None
+                v = sps.read_all()
+                s = [round(x, 1) for x in v[:4]] if v else None
+                nc = [round(x, 2) for x in v[4:9]] if v else None
             except Exception as e:
                 print(f"SPS30 読み取りエラー：{e}")
         if hm:
@@ -86,7 +109,8 @@ def measure_loop(sps, hm):
         with open(LOG, "a", newline="") as f:
             csv.writer(f).writerow(
                 [now.strftime("%Y-%m-%d %H:%M:%S")]
-                + (s if s else [""] * 4) + (h if h else [""] * 3))
+                + (s if s else [""] * 4) + (h if h else [""] * 3)
+                + (nc if nc else [""] * 5))
         time.sleep(INTERVAL)
 
 

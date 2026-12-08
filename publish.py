@@ -138,12 +138,34 @@ def build():
     # 粉塵：1分ごとの平均
     dust_header, dust = read_recent(DUST_LOG, 15_000_000)
     dust_raw = []
+    count_min = {}  # 1分ごとの個数（SPS30）
     for t, line in dust:
         if t >= csv_from:
             dust_raw.append(line)
+            nc = [to_float(v) for v in (line[8:13] + [""] * 5)[:5]]
+            if all(v is not None for v in nc):
+                count_min.setdefault(t.replace(second=0), []).append(nc)
         if t >= graph_from:
             vals = [to_float(v) for v in (line[1:8] + [""] * 7)[:7]]
             minutes.setdefault(t.replace(second=0), {"d": [], "n": []})["d"].append(vals)
+
+    # 個数：1分ごとの平均を「空気1Lあたりの個数」にする（個/cm³ × 1000）
+    counts = {}
+    for t in sorted(count_min):
+        counts[t] = [round(sum(c) / len(c) * 1000) for c in zip(*count_min[t])]
+        if t >= graph_from:
+            minutes.setdefault(t, {"d": [], "n": []})["c"] = counts[t]
+    # 10分ごとに、1分ごとの値を合計する（まだ10分たっていない区切りは集計中）
+    blocks = {}
+    for t, c in counts.items():
+        b = t.replace(minute=t.minute - t.minute % 10)
+        blocks.setdefault(b, []).append(c)
+    block_rows = []
+    for b in sorted(blocks):
+        cs = blocks[b]
+        total = [sum(x) for x in zip(*cs)]
+        block_rows.append({"t": int(b.timestamp() * 1000), "n": len(cs), "sum": total,
+                           "avg": [round(x / len(cs)) for x in total]})
 
     # 騒音：1分ごとの平均（音のエネルギーで平均＝Leq）と最大
     _, noise = read_recent(NOISE_LOG, 25_000_000)
@@ -170,10 +192,11 @@ def build():
             sps = avg[0:4] if any(v is not None for v in avg[0:4]) else None
             hm = avg[4:7] if any(v is not None for v in avg[4:7]) else None
         rows.append({"t": int(t.timestamp() * 1000), "sps": sps, "hm": hm,
-                     "noise": m["n"] or None})
+                     "noise": m["n"] or None, "count": m.get("c")})
 
     with open(os.path.join(WORK, "data.json"), "w", encoding="utf-8") as f:
-        json.dump({"updated": int(now.timestamp() * 1000), "rows": rows}, f)
+        json.dump({"updated": int(now.timestamp() * 1000), "rows": rows,
+                   "blocks": [b for b in block_rows if b["t"] >= graph_from.timestamp() * 1000]}, f)
     with open(os.path.join(WORK, "data.csv"), "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
         w.writerow(dust_header or ["日時"])
@@ -182,6 +205,18 @@ def build():
         w = csv.writer(f)
         w.writerow(["日時", "騒音_1分平均(dB)", "騒音_1分最大(dB)"])
         w.writerows([[t.strftime("%Y-%m-%d %H:%M"), a, b] for t, a, b in noise_rows])
+    sizes = ["0.5µm以下", "1.0µm以下", "2.5µm以下", "4.0µm以下", "10µm以下"]
+    with open(os.path.join(WORK, "count_1min.csv"), "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["日時"] + [f"{x}(個/L)" for x in sizes])
+        w.writerows([[t.strftime("%Y-%m-%d %H:%M")] + c for t, c in counts.items()])
+    with open(os.path.join(WORK, "count_10min.csv"), "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["開始時刻", "集計した分数"] + [f"合計_{x}" for x in sizes]
+                   + [f"平均_{x}(個/L)" for x in sizes])
+        for b in block_rows:
+            t = datetime.datetime.fromtimestamp(b["t"] / 1000).strftime("%Y-%m-%d %H:%M")
+            w.writerow([t, b["n"]] + b["sum"] + b["avg"])
     shutil.copy(os.path.join(HERE, "docs", "index.html"), os.path.join(WORK, "index.html"))
     open(os.path.join(WORK, ".nojekyll"), "w").close()
 
