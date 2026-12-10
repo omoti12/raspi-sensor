@@ -11,7 +11,7 @@
 - ホスト名：`sanngou`（`sanngou.local`、IPは 192.168.0.25 だったことがある）
 - ユーザー：`sanngouki`（ホームは `/home/sanngouki`）
 - 操作：WindowsのPowerShellから `ssh sanngouki@sanngou.local`
-- Wi-Fi：NetworkManager（`nmcli`）。`2F_WiFi_5GHz` を登録し、`wifi_roam.sh` で強い方へ自動切り替え（パスワードはリポジトリに書かない）
+- Wi-Fi：NetworkManager（`nmcli`）。`2F_WiFi_5GHz`（接続名。実際のSSIDは `2F_Wifi_5GHz`、大文字小文字に注意）を登録。2Fに移すと NetworkManager が自動で切り替える。`wifi_roam.sh` は2Fで通信が切れたため停止（cronを削除）（パスワードはリポジトリに書かない）
 - I2C：有効化済み（`i2cdetect -y 1` で確認）
 - `pip` や `apt` で入らないパッケージがある（`python3-sounddevice` は apt に無かった）。標準パッケージと `arecord` などの既存コマンドで済ませる方針。
 
