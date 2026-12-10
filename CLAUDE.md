@@ -11,6 +11,7 @@
 - ホスト名：`sanngou`（`sanngou.local`、IPは 192.168.0.25 だったことがある）
 - ユーザー：`sanngouki`（ホームは `/home/sanngouki`）
 - 操作：WindowsのPowerShellから `ssh sanngouki@sanngou.local`
+- Wi-Fi：NetworkManager（`nmcli`）。`2F_WiFi_5GHz` を登録し、`wifi_roam.sh` で強い方へ自動切り替え（パスワードはリポジトリに書かない）
 - I2C：有効化済み（`i2cdetect -y 1` で確認）
 - `pip` や `apt` で入らないパッケージがある（`python3-sounddevice` は apt に無かった）。標準パッケージと `arecord` などの既存コマンドで済ませる方針。
 
@@ -35,6 +36,7 @@
 | `sps30.py` | SPS30でPM1.0/2.5/4.0/10を5秒ごとに表示・`sps30_log.csv` に記録。`SPS30` クラスは dust_web.py からも使う | — |
 | `dust_web.py` | SPS30とHM3301を5秒ごとに測って `dust_log.csv` に記録し、ブラウザで現在値とグラフを表示（片方だけでも動く） | http://sanngou.local:8002 |
 | `publish.py` | `dust_log.csv` と `noise_log.csv` を5分ごとに gh-pages ブランチへ強制プッシュ（1コミットに上書き）。グラフ用は直近24時間の1分平均、CSVは直近7日の生データ | https://omoti12.github.io/raspi-sensor/ |
+| `wifi_roam.sh` | 1分ごとに電波を確認し、弱い（50未満）ときに登録済みでより強いWi-Fiへ切り替え。`/etc/cron.d/wifi_roam` で root 実行、記録は `wifi_roam.log` | — |
 | `noise.py` | 騒音測定。`arecord` で録音し、numpyで1秒ごとの音量を計算して表示・`noise_log.csv` に記録 | — |
 
 注意：カメラは同時に1つのプログラムしか使えない（`Device or resource busy` のときは `pkill -f stream.py` など）。
