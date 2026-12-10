@@ -97,13 +97,17 @@ table.blocks small{display:block;color:#888;font-size:11px}
  <div class="note">騒音の値は騒音計で補正していない参考値です。大きさの変化を比べる目安として見てください。</div>
 </div>
 
-<div class="note">ラズパイが5分ごとにデータを送っています。グラフは1分ごとの値です。</div>
+<div class="note">上の数値（カード）は5秒ごとにラズパイから直接読み込んでいます（ラズパイにつながらないときは、5分ごとに送られた値を表示します）。グラフとCSVは5分ごとに更新され、グラフは1分ごとの値です。</div>
 </main>
 <script>
 const ITEMS = {pm1: ["PM1.0", 0, 0], pm25: ["PM2.5", 1, 1], pm10: ["PM10", 3, 2]};
 const RANGES = [[60, "1時間"], [360, "6時間"], [1440, "24時間"]];
 const SIZES = [[0, "0.5µm以下"], [1, "1.0µm以下"], [2, "2.5µm以下"], [3, "4.0µm以下"], [4, "10µm以下"]];
 let item = "pm25", minutes = 360, size = 0, data = null;
+// 今の値（ラズパイから直接、5秒ごと）。読めないときは data.json の値を使う
+const LIVE_URL = "https://sanngou.taildf0ddf.ts.net/live";
+const LIVE_MAX_AGE = 120000;  // これより古い値は「今の値」として使わない
+let live = null;
 const fmt = v => v == null ? "-" : Number(v).toLocaleString("ja-JP");
 
 function buttons(id, list, current, set) {
@@ -188,19 +192,27 @@ function lastWith(rows, key) {
   return null;
 }
 
-function draw() {
-  buttons("ranges", RANGES, minutes, k => minutes = k);
-  buttons("items", Object.entries(ITEMS).map(([k, v]) => [k, v[0]]), item, k => item = k);
-  buttons("sizes", SIZES, size, k => size = k);
-  if (!data) return;
-  const rows = data.rows;
-  card("sps", lastWith(rows, "sps"), ["PM1.0", "PM2.5", "PM4.0", "PM10"], "µg/m³");
-  card("hm", lastWith(rows, "hm"), ["PM1.0", "PM2.5", "PM10"], "µg/m³");
-  card("noise", lastWith(rows, "noise"), ["直近1分の平均", "直近1分の最大"], "dB");
-  const c = lastWith(rows, "count");
+function liveOk() {
+  return live && live.dust_t && Date.now() - live.dust_t < LIVE_MAX_AGE;
+}
+
+function cards() {
+  const rows = data ? data.rows : [];
+  const ok = liveOk();
+  const pick = key => ok && live[key] ? live[key] : lastWith(rows, key);
+  card("sps", pick("sps"), ["PM1.0", "PM2.5", "PM4.0", "PM10"], "µg/m³");
+  card("hm", pick("hm"), ["PM1.0", "PM2.5", "PM10"], "µg/m³");
+  card("noise", pick("noise"), ["直近1分の平均", "直近1分の最大"], "dB");
+  const c = pick("count");
   card("count", c && c.map(fmt), SIZES.map(s => s[1]), "個");
-  blocksTable();
   const el = document.getElementById("time");
+  if (ok) {
+    el.textContent = "リアルタイム：" + new Date(live.dust_t).toLocaleString("ja-JP") + "（5秒ごとに更新）"
+      + (data && data.updated ? "　グラフ：" + new Date(data.updated).toLocaleTimeString("ja-JP") : "");
+    el.className = "";
+    return;
+  }
+  if (!data) return;
   if (!data.updated) {
     el.textContent = "まだデータがありません（ラズパイからの送信待ち）";
     el.className = "warn";
@@ -208,8 +220,19 @@ function draw() {
   }
   const old = Date.now() - data.updated > 20 * 60000;
   el.textContent = "最終更新：" + new Date(data.updated).toLocaleString("ja-JP")
+    + "（ラズパイに直接つながらないため、5分ごとの値を表示中）"
     + (old ? "（20分以上更新がありません。ラズパイを確認してください）" : "");
   el.className = old ? "warn" : "";
+}
+
+function draw() {
+  buttons("ranges", RANGES, minutes, k => minutes = k);
+  buttons("items", Object.entries(ITEMS).map(([k, v]) => [k, v[0]]), item, k => item = k);
+  buttons("sizes", SIZES, size, k => size = k);
+  cards();
+  if (!data || !data.updated) return;
+  const rows = data.rows;
+  blocksTable();
   const [, si, hi] = ITEMS[item];
   chart("dustChart", [
     [rows.filter(r => r.sps).map(r => [r.t, r.sps[si]]), "#2563eb"],
@@ -232,7 +255,19 @@ async function load() {
   }
   draw();
 }
+async function loadLive() {
+  try {
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 4000);
+    live = await (await fetch(LIVE_URL, {cache: "no-store", signal: ctl.signal})).json();
+  } catch (e) {
+    live = null;
+  }
+  cards();
+}
 draw();
 load();
+loadLive();
 setInterval(load, 60000);
+setInterval(loadLive, 5000);
 </script></body></html>

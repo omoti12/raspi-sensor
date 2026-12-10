@@ -37,6 +37,7 @@
 | `dust_web.py` | SPS30とHM3301を5秒ごとに測って `dust_log.csv` に記録し、ブラウザで現在値とグラフを表示（片方だけでも動く） | http://sanngou.local:8002 |
 | `publish.py` | `dust_log.csv` と `noise_log.csv` を5分ごとに gh-pages ブランチへ強制プッシュ（1コミットに上書き）。グラフ用は直近24時間の1分平均、CSVは直近7日の生データ | https://omoti12.github.io/raspi-sensor/ |
 | `wifi_roam.sh` | 1分ごとに電波を確認し、弱い（50未満）ときに登録済みでより強いWi-Fiへ切り替え。`/etc/cron.d/wifi_roam` で root 実行、記録は `wifi_roam.log` | — |
+| `live.py` | 今の値（粉塵・個数・騒音の直近1分）を `/live` で返す（127.0.0.1:8003、systemd `sensor-live`）。Tailscale Funnel（`tailscale funnel --bg 8003`）で公開し、公開ページのカードが5秒ごとに読む | https://sanngou.taildf0ddf.ts.net/live |
 | `noise.py` | 騒音測定。`arecord` で録音し、numpyで1秒ごとの音量を計算して表示・`noise_log.csv` に記録 | — |
 
 注意：カメラは同時に1つのプログラムしか使えない（`Device or resource busy` のときは `pkill -f stream.py` など）。
@@ -57,6 +58,7 @@
 - 自動修復：`publish.py` が毎回 `git status` で確認し、`~/raspi-sensor-pages` が壊れていたら作り直し、`~/raspi-sensor` が壊れていたら clone し直して入れ替え（旧は `.broken`）、終了して systemd に再起動させる。CSVの NUL 文字は読み飛ばす。
 - 抜き差し・電源断対策：`safelog.py` の Appender で追記ごとに fsync（騒音は10行ごと）、起動時に末尾の NUL と途中で切れた行を修復。`dust_web.py` はセンサーが3回続けて読めなければ外れたとみなし、30秒ごとにつなぎ直す（起動時にセンサーが無くても終了しない）。SPS30 のポートは `/dev/serial/by-id/*` か `/dev/ttyUSB*` から自動で探す。
 - 粒の個数：SPS30の個数濃度（NC0.5〜NC10、個/cm³、0.3µm〜その大きさまでの累積）を `dust_log.csv` の9〜13列目に記録。公開ページでは1分平均を×1000で「空気1Lあたりの個数」にし、10分ごとに1分値10回分を**合計**（本人の希望）＋平均も表示。センサーの吸気量は非公開なので、実際に通った粒の総数ではない。HM3301は個数を出さない。
+- リアルタイム表示（本人の希望）：公開ページのカードは `live.py` から5秒ごとに取得、グラフ・CSVは従来どおり5分ごと。Tailscale はログイン済み、ホスト名 `sanngou`。Wi-Fi状態を見るページは本人が不要と判断し削除した。
 - 公開ページには騒音も表示（1分ごとのLeqと最大、`noise.csv` は1分ごと7日分）。記録ファイルは末尾だけ読むので大きくなっても遅くならない。
 - ラズパイの GitHub ログインは `BROWSER=echo gh auth login -p https -w --insecure-storage`（systemd から使えるようトークンをファイル保存）。メールの確認コードは届かなかったので、2段階認証アプリのコードを使う。
 - 2台で手前・後ろを同時に測るなら、先に同じ場所に並べて2台の差を確認する必要がある（本人にはまだどちらの方法か未決定）。

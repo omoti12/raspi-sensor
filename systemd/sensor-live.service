@@ -1,0 +1,14 @@
+[Unit]
+Description=公開ページ用に今の値を返す（:8003、Tailscale Funnel で公開）
+After=network.target
+
+[Service]
+User=sanngouki
+WorkingDirectory=/home/sanngouki/raspi-sensor
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /home/sanngouki/raspi-sensor/live.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
