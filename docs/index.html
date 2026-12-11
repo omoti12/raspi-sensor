@@ -3,60 +3,108 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>センサーモニター</title>
 <style>
-body{margin:0;font-family:sans-serif;background:#f5f6f8;color:#222}
-header{background:#1f2937;color:#fff;padding:12px 20px;font-size:20px}
-main{max-width:960px;margin:0 auto;padding:16px}
-h2.sec{font-size:18px;margin:20px 0 8px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
-.card{background:#fff;border-radius:8px;padding:14px 16px;box-shadow:0 1px 3px #0002}
-.card h3{margin:0 0 8px;font-size:16px}
-.row{display:flex;justify-content:space-between;padding:3px 0;font-size:15px}
-.row b{font-size:22px}
-.unit{font-size:12px;color:#666}
-.off{color:#999}
-.box{background:#fff;border-radius:8px;padding:14px 16px;margin-top:12px;box-shadow:0 1px 3px #0002}
-.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
-button{border:1px solid #bbb;background:#fff;border-radius:6px;padding:5px 12px;cursor:pointer}
-button.on{background:#1f2937;color:#fff;border-color:#1f2937}
-.legend span{display:inline-block;margin-right:14px;font-size:14px}
-.legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:4px}
-svg{width:100%;height:auto}
-#time{color:#666;font-size:13px;margin-top:10px}
-#time.warn{color:#b91c1c;font-weight:bold}
-.note{color:#666;font-size:13px;margin-top:8px}
+:root{--bg:#f3f4f6;--card:#fff;--ink:#111827;--sub:#6b7280;--line:#e5e7eb;--dark:#1f2937;--warn:#b91c1c}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--dark);color:#fff;padding:10px 16px;display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline}
+header h1{margin:0;font-size:18px}
+#time{font-size:13px;color:#d1d5db}
+#time.warn{color:#fca5a5;font-weight:bold}
+#time.live::before{content:"●";color:#22c55e;margin-right:4px}
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.bar .in{max-width:1000px;margin:0 auto;padding:8px 16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+main{max-width:1000px;margin:0 auto;padding:12px 16px 32px}
+button,select{font:inherit;font-size:14px;border:1px solid #d1d5db;background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;color:var(--ink)}
+button.on{background:var(--dark);color:#fff;border-color:var(--dark)}
+button:disabled{opacity:.35;cursor:default}
+.grp{display:flex;gap:4px}
 a{color:#2563eb}
-.guide table{border-collapse:collapse;width:100%;font-size:14px;margin-top:6px}
-.guide th,.guide td{border-bottom:1px solid #e5e7eb;padding:7px 8px;text-align:left}
-.guide th{background:#f3f4f6;font-weight:bold}
-.guide td:first-child{font-weight:bold;white-space:nowrap}
-.guide p{margin:6px 0;font-size:14px}
-table.blocks{border-collapse:collapse;width:100%;font-size:14px}
-table.blocks th,table.blocks td{border-bottom:1px solid #e5e7eb;padding:6px 8px;text-align:right}
+/* 今の値 */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.tile{background:var(--card);border-radius:10px;padding:12px 14px;box-shadow:0 1px 2px #0001}
+.tile .k{font-size:13px;color:var(--sub)}
+.tile .v{font-size:30px;font-weight:700;margin:2px 0;font-variant-numeric:tabular-nums}
+.tile .v small{font-size:13px;font-weight:400;color:var(--sub);margin-left:4px}
+.tile .s{font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}
+.off{color:#9ca3af}
+/* タブとグラフ */
+.panel{background:var(--card);border-radius:10px;margin-top:12px;box-shadow:0 1px 2px #0001}
+.tabs{display:flex;border-bottom:1px solid var(--line)}
+.tabs button{border:0;border-radius:0;background:none;padding:10px 16px;font-size:15px;color:var(--sub);border-bottom:3px solid transparent}
+.tabs button.on{color:var(--ink);font-weight:700;border-bottom-color:var(--dark);background:none}
+.pane{padding:12px 14px}
+.pane[hidden]{display:none}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:6px}
+.legend{font-size:13px;color:var(--sub)}
+.legend span{margin-right:12px;white-space:nowrap}
+.legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:4px;border-radius:2px}
+.wrap{position:relative}
+svg{width:100%;height:auto;display:block;touch-action:pan-y}
+.tip{position:absolute;pointer-events:none;background:#111827e6;color:#fff;font-size:12px;padding:6px 8px;border-radius:6px;white-space:nowrap;display:none;font-variant-numeric:tabular-nums}
+.note{color:var(--sub);font-size:12px;margin-top:6px;line-height:1.6}
+h3{font-size:15px;margin:16px 0 6px}
+table.blocks{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+table.blocks th,table.blocks td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:right}
 table.blocks th:first-child,table.blocks td:first-child{text-align:left;white-space:nowrap}
-table.blocks th{background:#f3f4f6}
-table.blocks small{display:block;color:#888;font-size:11px}
-.scroll{max-height:360px;overflow:auto;margin-top:6px}
-.wip{color:#b45309;font-size:12px}
-select{border:1px solid #bbb;border-radius:6px;padding:5px 8px;font-size:14px;background:#fff}
-button:disabled{opacity:.4;cursor:default}
+table.blocks th{background:#f9fafb;position:sticky;top:0}
+table.blocks small{display:block;color:#9ca3af;font-size:11px}
+.scroll{max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.wip{color:#b45309;font-size:11px}
+details{background:var(--card);border-radius:10px;margin-top:12px;padding:10px 14px;box-shadow:0 1px 2px #0001}
+summary{cursor:pointer;font-weight:700;font-size:15px}
+.guide table{border-collapse:collapse;width:100%;font-size:13px;margin-top:8px}
+.guide th,.guide td{border-bottom:1px solid var(--line);padding:6px;text-align:left}
+.guide th{background:#f9fafb}
+.guide td:first-child{font-weight:700;white-space:nowrap}
+.guide p{font-size:13px;margin:8px 0}
+.dl{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;margin-top:8px}
+@media (max-width:520px){
+ .tile .v{font-size:24px}
+ .tabs button{flex:1;padding:10px 4px;font-size:14px}
+}
 </style></head><body>
-<header>センサーモニター</header>
-<main>
-<div id="time">読み込み中…</div>
-<div class="ctl" style="margin-top:10px">
- <label>グラフの日付：<select id="day"></select></label>
- <button id="prev">◀ 前の日</button><button id="next">次の日 ▶</button>
+<header><h1>センサーモニター</h1><span id="time">読み込み中…</span></header>
+<div class="bar"><div class="in">
+ <select id="day" aria-label="グラフの日付"></select>
+ <div class="grp"><button id="prev">◀ 前の日</button><button id="next">次の日 ▶</button></div>
+ <div class="grp" id="ranges"></div>
  <span id="dayLink"></span>
+</div></div>
+<main>
+<div class="tiles">
+ <div class="tile"><div class="k">PM2.5（SPS30）</div><div class="v" id="v-sps"></div><div class="s" id="s-sps"></div></div>
+ <div class="tile"><div class="k">PM2.5（HM3301）</div><div class="v" id="v-hm"></div><div class="s" id="s-hm"></div></div>
+ <div class="tile"><div class="k">粒の数 0.5µm以下（空気1L）</div><div class="v" id="v-count"></div><div class="s" id="s-count"></div></div>
+ <div class="tile"><div class="k">騒音（直近1分の平均）</div><div class="v" id="v-noise"></div><div class="s" id="s-noise"></div></div>
 </div>
-<div class="ctl" id="ranges"></div>
 
-<h2 class="sec">粉塵</h2>
-<div class="cards">
- <div class="card"><h3>SPS30</h3><div id="sps"></div></div>
- <div class="card"><h3>HM3301</h3><div id="hm"></div></div>
+<div class="panel">
+ <div class="tabs" id="tabs">
+  <button data-tab="dust" class="on">粉塵</button><button data-tab="count">粒の個数</button><button data-tab="noise">騒音</button>
+ </div>
+ <div class="pane" id="pane-dust">
+  <div class="ctl"><div class="grp" id="items"></div>
+   <div class="legend"><span><i style="background:#2563eb"></i>SPS30</span><span><i style="background:#ea580c"></i>HM3301</span></div></div>
+  <div class="wrap"><svg id="dustChart" viewBox="0 0 800 300"></svg><div class="tip"></div></div>
+  <div class="note">1分ごとの平均です。グラフに指を置く（マウスを乗せる）と、その時刻の値が出ます。</div>
+ </div>
+ <div class="pane" id="pane-count" hidden>
+  <div class="ctl"><div class="grp" id="sizes" style="flex-wrap:wrap"></div>
+   <div class="legend"><span><i style="background:#0d9488"></i>1分ごと（空気1Lあたり）</span></div></div>
+  <div class="wrap"><svg id="countChart" viewBox="0 0 800 300"></svg><div class="tip"></div></div>
+  <h3>10分ごとの合計 <span class="note">（1分ごとの個数10回分の合計。小さい文字は1分あたりの平均。新しい順）</span></h3>
+  <div class="scroll"><table class="blocks" id="blocks"></table></div>
+ </div>
+ <div class="pane" id="pane-noise" hidden>
+  <div class="ctl"><div></div>
+   <div class="legend"><span><i style="background:#7c3aed"></i>1分平均</span><span><i style="background:#c4b5fd"></i>1分の最大</span></div></div>
+  <div class="wrap"><svg id="noiseChart" viewBox="0 0 800 300"></svg><div class="tip"></div></div>
+  <div class="note">騒音計で補正していない参考値です。大きさの変化を比べる目安として見てください。</div>
+ </div>
 </div>
-<div class="box guide">
- <h3 style="margin:0 0 4px;font-size:16px">数値の見方</h3>
+
+<details class="guide">
+ <summary>数値の見方</summary>
  <p>単位の <b>µg/m³</b> は、空気1m³の中にある粉塵の重さです。<b>数字が大きいほど、ほこりが多い</b>ことを表します。</p>
  <table>
   <tr><th>表示</th><th>何の量か</th><th>主なもの</th></tr>
@@ -67,51 +115,28 @@ button:disabled{opacity:.4;cursor:default}
  </table>
  <p class="note">※ 1µm（マイクロメートル）は1mmの1000分の1です。<br>
  ※ SPS30のPM4.0とPM10は、細かい粒の測定から計算した推定値です。比べるときはPM1.0とPM2.5を見るのが確実です。<br>
- ※ 値はそれぞれ「その大きさ以下の粒すべて」の量なので、PM10にはPM2.5の分も含まれます。</p>
-</div>
-<div class="box">
- <div class="ctl" id="items"></div>
- <div class="legend"><span><i style="background:#2563eb"></i>SPS30</span><span><i style="background:#ea580c"></i>HM3301</span></div>
- <svg id="dustChart" viewBox="0 0 800 320"></svg>
- <div><a href="data.csv">粉塵のCSVをダウンロード（直近7日分、5秒ごと）</a></div>
-</div>
+ ※ 値はそれぞれ「その大きさ以下の粒すべて」の量なので、PM10にはPM2.5の分も含まれます。<br>
+ ※ 粒の個数の「0.5µm以下」は0.3〜0.5µmの粒の数です（「2.5µm以下」なら0.3〜2.5µm）。個数を出せるのはSPS30だけです。</p>
+</details>
 
-<h2 class="sec">粒の個数（SPS30）</h2>
-<div class="cards">
- <div class="card"><h3>直近1分（空気1Lあたり）</h3><div id="count"></div></div>
-</div>
-<div class="box">
- <h3 style="margin:0 0 4px;font-size:16px">10分ごとの合計</h3>
- <div class="note" style="margin-top:0">1分ごとの個数を記録し、10分ごとに10回分を足した値です（小さい文字は1分あたりの平均）。新しい順に並んでいます。</div>
- <div class="scroll"><table class="blocks" id="blocks"></table></div>
- <div style="margin-top:8px"><a href="count_10min.csv">10分ごとのCSV</a>　<a href="count_1min.csv">1分ごとのCSV</a>（直近7日分）</div>
-</div>
-<div class="box">
- <div class="ctl" id="sizes"></div>
- <div class="legend"><span><i style="background:#0d9488"></i>1分ごとの個数（空気1Lあたり）</span></div>
- <svg id="countChart" viewBox="0 0 800 320"></svg>
- <div class="note">「0.5µm以下」は、0.3µmから0.5µmまでの大きさの粒の数です（「2.5µm以下」なら0.3〜2.5µm）。個数を出せるのはSPS30だけです。</div>
-</div>
+<details>
+ <summary>データのダウンロード（CSV）</summary>
+ <div class="dl">
+  <a href="data.csv">粉塵（5秒ごと・直近7日）</a>
+  <a href="noise.csv">騒音（1分ごと・直近7日）</a>
+  <a href="count_1min.csv">粒の個数（1分ごと・直近7日）</a>
+  <a href="count_10min.csv">粒の個数（10分ごとの合計・直近7日）</a>
+ </div>
+ <p class="note">日ごとのCSV（1分ごと、粉塵・個数・騒音をまとめたもの、期限なし）は、上の日付で日を選ぶと出るリンクから取れます。</p>
+</details>
 
-<h2 class="sec">騒音</h2>
-<div class="cards">
- <div class="card"><h3>USBマイク</h3><div id="noise"></div></div>
-</div>
-<div class="box">
- <div class="legend"><span><i style="background:#7c3aed"></i>1分平均</span><span><i style="background:#c4b5fd"></i>1分の最大</span></div>
- <svg id="noiseChart" viewBox="0 0 800 320"></svg>
- <div><a href="noise.csv">騒音のCSVをダウンロード（直近7日分、1分ごと）</a></div>
- <div class="note">騒音の値は騒音計で補正していない参考値です。大きさの変化を比べる目安として見てください。</div>
-</div>
-
-<div class="note">上の数値（カード）は5秒ごとにラズパイから直接読み込んでいます（ラズパイにつながらないときは、5分ごとに送られた値を表示します）。グラフとCSVは5分ごとに更新され、グラフは1分ごとの値です。<br>
-「グラフの日付」で日を選ぶと、その日の0時〜24時のグラフと10分ごとの合計を表示します。日ごとのCSV（1分ごと、粉塵・個数・騒音をまとめたもの）は期限なしで残ります。</div>
+<div class="note">上の数値は5秒ごとにラズパイから直接読み込んでいます（つながらないときは5分ごとに送られた値）。グラフは5分ごとに更新されます。</div>
 </main>
 <script>
 const ITEMS = {pm1: ["PM1.0", 0, 0], pm25: ["PM2.5", 1, 1], pm10: ["PM10", 3, 2]};
 const RANGES = [[60, "1時間"], [360, "6時間"], [1440, "24時間"]];
 const SIZES = [[0, "0.5µm以下"], [1, "1.0µm以下"], [2, "2.5µm以下"], [3, "4.0µm以下"], [4, "10µm以下"]];
-let item = "pm25", minutes = 360, size = 0, data = null;
+let item = "pm25", minutes = 360, size = 0, data = null, tab = "dust";
 // グラフの日付："recent"（直近）か "YYYY-MM-DD"
 let day = "recent", days = [], dayData = null;
 // 今の値（ラズパイから直接、5秒ごと）。読めないときは data.json の値を使う
@@ -119,6 +144,7 @@ const LIVE_URL = "https://sanngou.taildf0ddf.ts.net/live";
 const LIVE_MAX_AGE = 120000;  // これより古い値は「今の値」として使わない
 let live = null;
 const fmt = v => v == null ? "-" : Number(v).toLocaleString("ja-JP");
+const hm = t => { const d = new Date(t); return d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0"); };
 
 function buttons(id, list, current, set) {
   const el = document.getElementById(id);
@@ -132,15 +158,12 @@ function buttons(id, list, current, set) {
   });
 }
 
-function card(id, values, labels, unit) {
-  const el = document.getElementById(id);
-  if (!values) { el.innerHTML = '<div class="off">データなし</div>'; return; }
-  el.innerHTML = labels.map((l, i) =>
-    `<div class="row"><span>${l}</span><span><b>${values[i]}</b> <span class="unit">${unit}</span></span></div>`
-  ).join("");
+function tile(id, value, unit, sub) {
+  document.getElementById("v-" + id).innerHTML = value == null
+    ? '<span class="off">-</span>' : `${value}<small>${unit}</small>`;
+  document.getElementById("s-" + id).textContent = sub || "";
 }
 
-// series: [[[t, v], ...], 色]... を折れ線で描く
 function view() {
   if (day === "recent") {
     return {rows: data.rows, blocks: data.blocks || [], end: data.updated,
@@ -152,16 +175,22 @@ function view() {
   return {rows: v.rows, blocks: v.blocks, t0: t0, end: t0 + 86400000};
 }
 
+// series: [[[t, v], ...], 色, 名前]... を折れ線で描く
 function chart(svgId, series, unit, zeroBase) {
-  const W = 800, H = 320, L = 50, R = 20, T = 10, B = 30;
+  const svg = document.getElementById(svgId);
+  // スマホでは文字が小さくならないよう、描く大きさを画面の幅に合わせる
+  const narrow = (svg.clientWidth || 800) < 600;
+  const W = narrow ? 400 : 800, H = narrow ? 260 : 300, L = narrow ? 44 : 52, R = 12, T = 12, B = 28;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const ticks = narrow ? 2 : 4;
   const {t0, end} = view();
-  series = series.map(([pts, c]) => [pts.filter(p => p[0] >= t0 && p[1] != null), c]);
+  series = series.map(([pts, c, name]) => [pts.filter(p => p[0] >= t0 && p[0] <= end && p[1] != null), c, name]);
   const all = series.flatMap(([pts]) => pts.map(p => p[1]));
   let ymin, ymax;
   if (zeroBase) {
     ymin = 0;
     ymax = Math.max(10, ...all);
-    const step = Math.pow(10, Math.floor(Math.log10(ymax)));
+    const step = Math.pow(10, Math.floor(Math.log10(ymax))) / 2;
     ymax = Math.ceil(ymax / step) * step;
   } else {
     ymin = all.length ? Math.floor(Math.min(...all) / 10) * 10 : 30;
@@ -171,25 +200,66 @@ function chart(svgId, series, unit, zeroBase) {
   const x = t => L + (t - t0) / (end - t0) * (W - L - R);
   const y = v => H - B - (v - ymin) / (ymax - ymin) * (H - T - B);
   let s = "";
-  for (let i = 0; i <= 5; i++) {
-    const v = ymin + (ymax - ymin) * i / 5, yy = y(v);
-    s += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="#e5e7eb"/>`;
-    s += `<text x="${L - 6}" y="${yy + 4}" font-size="12" text-anchor="end" fill="#666">${+v.toFixed(1)}</text>`;
-  }
   for (let i = 0; i <= 4; i++) {
-    const t = t0 + (end - t0) * i / 4, d = new Date(t);
-    const label = day !== "recent" && i === 4 ? "24:00"
-      : d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0");
-    const anchor = i === 0 ? "start" : i === 4 ? "end" : "middle";
-    s += `<text x="${x(t)}" y="${H - 8}" font-size="12" text-anchor="${anchor}" fill="#666">${label}</text>`;
+    const v = ymin + (ymax - ymin) * i / 4, yy = y(v);
+    s += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="#eef0f3"/>`;
+    s += `<text x="${L - 6}" y="${yy + 4}" font-size="12" text-anchor="end" fill="#6b7280">${fmt(+v.toFixed(1))}</text>`;
+  }
+  for (let i = 0; i <= ticks; i++) {
+    const t = t0 + (end - t0) * i / ticks;
+    const label = day !== "recent" && i === ticks ? "24:00" : hm(t);
+    const anchor = i === 0 ? "start" : i === ticks ? "end" : "middle";
+    s += `<text x="${x(t)}" y="${H - 8}" font-size="12" text-anchor="${anchor}" fill="#6b7280">${label}</text>`;
+  }
+  if (!all.length) {
+    s += `<text x="${(L + W - R) / 2}" y="${H / 2}" font-size="15" text-anchor="middle" fill="#9ca3af">この時間のデータはありません</text>`;
   }
   series.forEach(([pts, color]) => {
     if (pts.length < 2) return;
-    const p = pts.map(([t, v]) => `${x(t).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
-    s += `<polyline fill="none" stroke="${color}" stroke-width="2" points="${p}"/>`;
+    // 5分以上あいているところは線をつなげない
+    let d = "", prev = null;
+    pts.forEach(([t, v]) => {
+      d += (prev == null || t - prev > 300000 ? "M" : "L") + x(t).toFixed(1) + "," + y(v).toFixed(1);
+      prev = t;
+    });
+    s += `<path fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round" d="${d}"/>`;
   });
-  s += `<text x="${L + 4}" y="${T + 12}" font-size="12" fill="#666">${unit}</text>`;
-  document.getElementById(svgId).innerHTML = s;
+  s += `<text x="${L + 4}" y="${T + 12}" font-size="12" fill="#6b7280">${unit}</text>`;
+  s += `<line id="${svgId}-cur" y1="${T}" y2="${H - B}" stroke="#9ca3af" stroke-dasharray="3 3" visibility="hidden"/>`;
+  svg.innerHTML = s;
+  hover(svg, series, unit, x, t0, end, W, L, R);
+}
+
+// グラフに指やマウスを乗せると、その時刻の値を出す
+function hover(svg, series, unit, x, t0, end, W, L, R) {
+  const tip = svg.parentElement.querySelector(".tip");
+  const cur = svg.querySelector("line[id$='-cur']");
+  const move = ev => {
+    const r = svg.getBoundingClientRect();
+    const px = (ev.clientX - r.left) / r.width * W;
+    if (px < L || px > W - R) { hide(); return; }
+    const t = t0 + (px - L) / (W - L - R) * (end - t0);
+    let best = null;
+    const lines = series.map(([pts, color, name]) => {
+      let p = null, dist = Infinity;
+      for (const q of pts) { const dd = Math.abs(q[0] - t); if (dd < dist) { dist = dd; p = q; } }
+      if (!p || dist > 300000) return "";
+      if (!best || dist < Math.abs(best - t)) best = p[0];
+      return `<div><span style="color:${color}">●</span> ${name}：<b>${fmt(p[1])}</b> ${unit}</div>`;
+    }).join("");
+    if (!lines) { hide(); return; }
+    tip.innerHTML = `<div>${hm(best)}</div>` + lines;
+    tip.style.display = "block";
+    const left = (x(best) / W) * r.width;
+    tip.style.left = Math.min(Math.max(left - tip.offsetWidth / 2, 0), r.width - tip.offsetWidth) + "px";
+    tip.style.top = "4px";
+    cur.setAttribute("x1", x(best)); cur.setAttribute("x2", x(best));
+    cur.setAttribute("visibility", "visible");
+  };
+  const hide = () => { tip.style.display = "none"; cur.setAttribute("visibility", "hidden"); };
+  svg.onpointermove = move;
+  svg.onpointerdown = move;
+  svg.onpointerleave = hide;
 }
 
 function blocksTable() {
@@ -197,12 +267,11 @@ function blocksTable() {
   const {t0, end, blocks} = view();
   const list = blocks.filter(b => b.t >= (day === "recent" ? t0 - 600000 : t0) && b.t < end).slice().reverse();
   if (!list.length) { el.innerHTML = '<tr><td class="off">データなし</td></tr>'; return; }
-  const hm = t => { const d = new Date(t); return d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0"); };
   let h = "<tr><th>時間帯</th>" + SIZES.map(s => `<th>${s[1]}</th>`).join("") + "</tr>";
   list.forEach((b, i) => {
     const wip = b.n >= 10 ? ""
-      : i === 0 && data.updated - b.t < 600000 ? `<span class="wip">（集計中 ${b.n}/10分）</span>`
-      : `<span class="wip">（データ ${b.n}分のみ）</span>`;
+      : i === 0 && day === "recent" && data.updated - b.t < 600000 ? `<span class="wip">（集計中 ${b.n}/10分）</span>`
+      : `<span class="wip">（${b.n}分のみ）</span>`;
     h += `<tr><td>${hm(b.t)}〜${hm(b.t + 600000)}${wip}</td>`
       + b.sum.map((v, i) => `<td><b>${fmt(v)}</b><small>平均 ${fmt(b.avg[i])}</small></td>`).join("") + "</tr>";
   });
@@ -219,19 +288,18 @@ function liveOk() {
 }
 
 function cards() {
-  const rows = data ? data.rows : [];
+  const rows = data && data.rows ? data.rows : [];
   const ok = liveOk();
   const pick = key => ok && live[key] ? live[key] : lastWith(rows, key);
-  card("sps", pick("sps"), ["PM1.0", "PM2.5", "PM4.0", "PM10"], "µg/m³");
-  card("hm", pick("hm"), ["PM1.0", "PM2.5", "PM10"], "µg/m³");
-  card("noise", pick("noise"), ["直近1分の平均", "直近1分の最大"], "dB");
-  const c = pick("count");
-  card("count", c && c.map(fmt), SIZES.map(s => s[1]), "個");
+  const sps = pick("sps"), hmv = pick("hm"), c = pick("count"), n = pick("noise");
+  tile("sps", sps && sps[1], "µg/m³", sps && `PM1.0 ${sps[0]} ・ PM4.0 ${sps[2]} ・ PM10 ${sps[3]}`);
+  tile("hm", hmv && hmv[1], "µg/m³", hmv && `PM1.0 ${hmv[0]} ・ PM10 ${hmv[2]}`);
+  tile("count", c && fmt(c[0]), "個", c && `2.5µm以下 ${fmt(c[2])} ・ 10µm以下 ${fmt(c[4])}`);
+  tile("noise", n && n[0], "dB", n && `最大 ${n[1]} dB`);
   const el = document.getElementById("time");
   if (ok) {
-    el.textContent = "リアルタイム：" + new Date(live.dust_t).toLocaleString("ja-JP") + "（5秒ごとに更新）"
-      + (data && data.updated ? "　グラフ：" + new Date(data.updated).toLocaleTimeString("ja-JP") : "");
-    el.className = "";
+    el.textContent = "リアルタイム " + new Date(live.dust_t).toLocaleTimeString("ja-JP");
+    el.className = "live";
     return;
   }
   if (!data) return;
@@ -241,15 +309,14 @@ function cards() {
     return;
   }
   const old = Date.now() - data.updated > 20 * 60000;
-  el.textContent = "最終更新：" + new Date(data.updated).toLocaleString("ja-JP")
-    + "（ラズパイに直接つながらないため、5分ごとの値を表示中）"
-    + (old ? "（20分以上更新がありません。ラズパイを確認してください）" : "");
+  el.textContent = "最終更新 " + new Date(data.updated).toLocaleString("ja-JP")
+    + (old ? "（20分以上更新がありません。ラズパイを確認してください）" : "（5分ごと）");
   el.className = old ? "warn" : "";
 }
 
 function dayControls() {
   const sel = document.getElementById("day");
-  const opts = [["recent", "直近（1〜24時間）"]].concat(days.slice().reverse().map(d => {
+  const opts = [["recent", "直近"]].concat(days.slice().reverse().map(d => {
     const w = "日月火水木金土"[new Date(d + "T00:00").getDay()];
     return [d, d.replace(/-/g, "/") + "（" + w + "）"];
   }));
@@ -258,7 +325,7 @@ function dayControls() {
   document.getElementById("prev").disabled = day === "recent" ? !days.length : i <= 0;
   document.getElementById("next").disabled = day === "recent";
   document.getElementById("dayLink").innerHTML = day === "recent" ? ""
-    : `<a href="days/${day}.csv">この日のCSV（1分ごと）</a>`;
+    : `<a href="days/${day}.csv">この日のCSV</a>`;
   document.getElementById("ranges").style.display = day === "recent" ? "" : "none";
 }
 
@@ -286,22 +353,28 @@ function draw() {
   buttons("ranges", RANGES, minutes, k => minutes = k);
   buttons("items", Object.entries(ITEMS).map(([k, v]) => [k, v[0]]), item, k => item = k);
   buttons("sizes", SIZES, size, k => size = k);
+  document.querySelectorAll("#tabs button").forEach(b => b.className = b.dataset.tab === tab ? "on" : "");
+  ["dust", "count", "noise"].forEach(k => document.getElementById("pane-" + k).hidden = k !== tab);
   cards();
   if (!data || !data.updated) return;
   const rows = view().rows;
-  blocksTable();
-  const [, si, hi] = ITEMS[item];
-  chart("dustChart", [
-    [rows.filter(r => r.sps).map(r => [r.t, r.sps[si]]), "#2563eb"],
-    [rows.filter(r => r.hm).map(r => [r.t, r.hm[hi]]), "#ea580c"],
-  ], "µg/m³", true);
-  chart("countChart", [
-    [rows.filter(r => r.count).map(r => [r.t, r.count[size]]), "#0d9488"],
-  ], "個/L", true);
-  chart("noiseChart", [
-    [rows.filter(r => r.noise).map(r => [r.t, r.noise[1]]), "#c4b5fd"],
-    [rows.filter(r => r.noise).map(r => [r.t, r.noise[0]]), "#7c3aed"],
-  ], "dB", false);
+  if (tab === "dust") {
+    const [, si, hi] = ITEMS[item];
+    chart("dustChart", [
+      [rows.filter(r => r.sps).map(r => [r.t, r.sps[si]]), "#2563eb", "SPS30"],
+      [rows.filter(r => r.hm).map(r => [r.t, r.hm[hi]]), "#ea580c", "HM3301"],
+    ], "µg/m³", true);
+  } else if (tab === "count") {
+    chart("countChart", [
+      [rows.filter(r => r.count).map(r => [r.t, r.count[size]]), "#0d9488", SIZES[size][1]],
+    ], "個/L", true);
+    blocksTable();
+  } else {
+    chart("noiseChart", [
+      [rows.filter(r => r.noise).map(r => [r.t, r.noise[1]]), "#c4b5fd", "最大"],
+      [rows.filter(r => r.noise).map(r => [r.t, r.noise[0]]), "#7c3aed", "平均"],
+    ], "dB", false);
+  }
 }
 
 async function load() {
@@ -321,16 +394,6 @@ async function load() {
     + "-" + String(t.getDate()).padStart(2, "0");
   if (day === today) loadDay();
 }
-document.getElementById("day").onchange = e => setDay(e.target.value);
-document.getElementById("prev").onclick = () => {
-  const i = days.indexOf(day);
-  if (day === "recent") setDay(days[days.length - 1]);
-  else if (i > 0) setDay(days[i - 1]);
-};
-document.getElementById("next").onclick = () => {
-  const i = days.indexOf(day);
-  setDay(i >= 0 && i < days.length - 1 ? days[i + 1] : "recent");
-};
 async function loadLive() {
   try {
     const ctl = new AbortController();
@@ -341,9 +404,22 @@ async function loadLive() {
   }
   cards();
 }
+document.getElementById("day").onchange = e => setDay(e.target.value);
+document.getElementById("prev").onclick = () => {
+  const i = days.indexOf(day);
+  if (day === "recent") setDay(days[days.length - 1]);
+  else if (i > 0) setDay(days[i - 1]);
+};
+document.getElementById("next").onclick = () => {
+  const i = days.indexOf(day);
+  setDay(i >= 0 && i < days.length - 1 ? days[i + 1] : "recent");
+};
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => { tab = b.dataset.tab; draw(); });
 draw();
 load();
 loadLive();
+let resizeTimer = null;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(draw, 200); });
 setInterval(load, 60000);
 setInterval(loadLive, 5000);
 </script></body></html>
