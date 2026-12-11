@@ -37,11 +37,18 @@ table.blocks th{background:#f3f4f6}
 table.blocks small{display:block;color:#888;font-size:11px}
 .scroll{max-height:360px;overflow:auto;margin-top:6px}
 .wip{color:#b45309;font-size:12px}
+select{border:1px solid #bbb;border-radius:6px;padding:5px 8px;font-size:14px;background:#fff}
+button:disabled{opacity:.4;cursor:default}
 </style></head><body>
 <header>センサーモニター</header>
 <main>
 <div id="time">読み込み中…</div>
-<div class="ctl" id="ranges" style="margin-top:10px"></div>
+<div class="ctl" style="margin-top:10px">
+ <label>グラフの日付：<select id="day"></select></label>
+ <button id="prev">◀ 前の日</button><button id="next">次の日 ▶</button>
+ <span id="dayLink"></span>
+</div>
+<div class="ctl" id="ranges"></div>
 
 <h2 class="sec">粉塵</h2>
 <div class="cards">
@@ -97,13 +104,16 @@ table.blocks small{display:block;color:#888;font-size:11px}
  <div class="note">騒音の値は騒音計で補正していない参考値です。大きさの変化を比べる目安として見てください。</div>
 </div>
 
-<div class="note">上の数値（カード）は5秒ごとにラズパイから直接読み込んでいます（ラズパイにつながらないときは、5分ごとに送られた値を表示します）。グラフとCSVは5分ごとに更新され、グラフは1分ごとの値です。</div>
+<div class="note">上の数値（カード）は5秒ごとにラズパイから直接読み込んでいます（ラズパイにつながらないときは、5分ごとに送られた値を表示します）。グラフとCSVは5分ごとに更新され、グラフは1分ごとの値です。<br>
+「グラフの日付」で日を選ぶと、その日の0時〜24時のグラフと10分ごとの合計を表示します。日ごとのCSV（1分ごと、粉塵・個数・騒音をまとめたもの）は期限なしで残ります。</div>
 </main>
 <script>
 const ITEMS = {pm1: ["PM1.0", 0, 0], pm25: ["PM2.5", 1, 1], pm10: ["PM10", 3, 2]};
 const RANGES = [[60, "1時間"], [360, "6時間"], [1440, "24時間"]];
 const SIZES = [[0, "0.5µm以下"], [1, "1.0µm以下"], [2, "2.5µm以下"], [3, "4.0µm以下"], [4, "10µm以下"]];
 let item = "pm25", minutes = 360, size = 0, data = null;
+// グラフの日付："recent"（直近）か "YYYY-MM-DD"
+let day = "recent", days = [], dayData = null;
 // 今の値（ラズパイから直接、5秒ごと）。読めないときは data.json の値を使う
 const LIVE_URL = "https://sanngou.taildf0ddf.ts.net/live";
 const LIVE_MAX_AGE = 120000;  // これより古い値は「今の値」として使わない
@@ -131,9 +141,20 @@ function card(id, values, labels, unit) {
 }
 
 // series: [[[t, v], ...], 色]... を折れ線で描く
+function view() {
+  if (day === "recent") {
+    return {rows: data.rows, blocks: data.blocks || [], end: data.updated,
+            t0: data.updated - minutes * 60000};
+  }
+  const [y, m, d] = day.split("-").map(Number);
+  const t0 = new Date(y, m - 1, d).getTime();
+  const v = dayData || {rows: [], blocks: []};
+  return {rows: v.rows, blocks: v.blocks, t0: t0, end: t0 + 86400000};
+}
+
 function chart(svgId, series, unit, zeroBase) {
   const W = 800, H = 320, L = 50, R = 20, T = 10, B = 30;
-  const end = data.updated, t0 = end - minutes * 60000;
+  const {t0, end} = view();
   series = series.map(([pts, c]) => [pts.filter(p => p[0] >= t0 && p[1] != null), c]);
   const all = series.flatMap(([pts]) => pts.map(p => p[1]));
   let ymin, ymax;
@@ -157,7 +178,8 @@ function chart(svgId, series, unit, zeroBase) {
   }
   for (let i = 0; i <= 4; i++) {
     const t = t0 + (end - t0) * i / 4, d = new Date(t);
-    const label = d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0");
+    const label = day !== "recent" && i === 4 ? "24:00"
+      : d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0");
     const anchor = i === 0 ? "start" : i === 4 ? "end" : "middle";
     s += `<text x="${x(t)}" y="${H - 8}" font-size="12" text-anchor="${anchor}" fill="#666">${label}</text>`;
   }
@@ -172,8 +194,8 @@ function chart(svgId, series, unit, zeroBase) {
 
 function blocksTable() {
   const el = document.getElementById("blocks");
-  const t0 = data.updated - minutes * 60000;
-  const list = (data.blocks || []).filter(b => b.t >= t0 - 600000).slice().reverse();
+  const {t0, end, blocks} = view();
+  const list = blocks.filter(b => b.t >= (day === "recent" ? t0 - 600000 : t0) && b.t < end).slice().reverse();
   if (!list.length) { el.innerHTML = '<tr><td class="off">データなし</td></tr>'; return; }
   const hm = t => { const d = new Date(t); return d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0"); };
   let h = "<tr><th>時間帯</th>" + SIZES.map(s => `<th>${s[1]}</th>`).join("") + "</tr>";
@@ -225,13 +247,48 @@ function cards() {
   el.className = old ? "warn" : "";
 }
 
+function dayControls() {
+  const sel = document.getElementById("day");
+  const opts = [["recent", "直近（1〜24時間）"]].concat(days.slice().reverse().map(d => {
+    const w = "日月火水木金土"[new Date(d + "T00:00").getDay()];
+    return [d, d.replace(/-/g, "/") + "（" + w + "）"];
+  }));
+  sel.innerHTML = opts.map(([v, l]) => `<option value="${v}"${v === day ? " selected" : ""}>${l}</option>`).join("");
+  const i = days.indexOf(day);  // days は古い順
+  document.getElementById("prev").disabled = day === "recent" ? !days.length : i <= 0;
+  document.getElementById("next").disabled = day === "recent";
+  document.getElementById("dayLink").innerHTML = day === "recent" ? ""
+    : `<a href="days/${day}.csv">この日のCSV（1分ごと）</a>`;
+  document.getElementById("ranges").style.display = day === "recent" ? "" : "none";
+}
+
+async function setDay(d) {
+  day = d;
+  dayData = null;
+  draw();
+  if (day !== "recent") await loadDay();
+}
+
+async function loadDay() {
+  const want = day;
+  try {
+    const res = await fetch(`days/${want}.json?ts=` + Date.now(), {cache: "no-store"});
+    const d = res.ok ? await res.json() : {rows: [], blocks: []};
+    if (want === day) dayData = d;
+  } catch (e) {
+    if (want === day) dayData = {rows: [], blocks: []};
+  }
+  draw();
+}
+
 function draw() {
+  dayControls();
   buttons("ranges", RANGES, minutes, k => minutes = k);
   buttons("items", Object.entries(ITEMS).map(([k, v]) => [k, v[0]]), item, k => item = k);
   buttons("sizes", SIZES, size, k => size = k);
   cards();
   if (!data || !data.updated) return;
-  const rows = data.rows;
+  const rows = view().rows;
   blocksTable();
   const [, si, hi] = ITEMS[item];
   chart("dustChart", [
@@ -253,8 +310,27 @@ async function load() {
   } catch (e) {
     document.getElementById("time").textContent = "データを読み込めませんでした";
   }
+  try {
+    days = await (await fetch("days/index.json?ts=" + Date.now(), {cache: "no-store"})).json();
+  } catch (e) {
+    days = [];
+  }
   draw();
+  // 今日を表示中なら、今日の分も読み直す
+  const t = new Date(), today = t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0")
+    + "-" + String(t.getDate()).padStart(2, "0");
+  if (day === today) loadDay();
 }
+document.getElementById("day").onchange = e => setDay(e.target.value);
+document.getElementById("prev").onclick = () => {
+  const i = days.indexOf(day);
+  if (day === "recent") setDay(days[days.length - 1]);
+  else if (i > 0) setDay(days[i - 1]);
+};
+document.getElementById("next").onclick = () => {
+  const i = days.indexOf(day);
+  setDay(i >= 0 && i < days.length - 1 ? days[i + 1] : "recent");
+};
 async function loadLive() {
   try {
     const ctl = new AbortController();
