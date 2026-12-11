@@ -11,7 +11,7 @@
 - ホスト名：`sanngou`（`sanngou.local`、IPは 192.168.0.25 だったことがある）
 - ユーザー：`sanngouki`（ホームは `/home/sanngouki`）
 - 操作：WindowsのPowerShellから `ssh sanngouki@sanngou.local`
-- Wi-Fi：NetworkManager（`nmcli`）。登録済み：`New-air-tech-air`（3F）、`2F_WiFi_5GHz`（接続名。SSIDは `2F_Wifi_5GHz`）、`2F_Wifi_2GHz`。2FのSSIDは「Wifi」（fが小文字）なので注意。2Fに移すと自動で2Fにつながることを確認済み。`wifi_roam.sh` は不要なので停止（cron削除）。NetworkManagerの記録は再起動後も残るように設定済み（`/var/log/journal`）。パスワードはリポジトリに書かない
+- Wi-Fi：NetworkManager（`nmcli`）。登録済み：`New-air-tech-air`（3F）、`2F_WiFi_5GHz`（接続名。SSIDは `2F_Wifi_5GHz`）、`2F_Wifi_2GHz`。2FのSSIDは「Wifi」（fが小文字）なので注意。2Fに移すと自動で2Fにつながることを確認済み。ただしNetworkManagerは今の接続が弱くても切れない限り乗り換えないため、2Fでも3Fの弱い電波（-75dBm前後）につながったまま送信に失敗した（12/11）。最初に `wifi_roam.sh` が止まった原因はSSIDの大文字小文字の間違いで、スクリプト自体ではなかったので、戻せなければ元に戻す処理を足して再開。NetworkManagerの記録は再起動後も残るように設定済み（`/var/log/journal`）。パスワードはリポジトリに書かない
 - I2C：有効化済み（`i2cdetect -y 1` で確認）
 - `pip` や `apt` で入らないパッケージがある（`python3-sounddevice` は apt に無かった）。標準パッケージと `arecord` などの既存コマンドで済ませる方針。
 
@@ -36,7 +36,7 @@
 | `sps30.py` | SPS30でPM1.0/2.5/4.0/10を5秒ごとに表示・`sps30_log.csv` に記録。`SPS30` クラスは dust_web.py からも使う | — |
 | `dust_web.py` | SPS30とHM3301を5秒ごとに測って `dust_log.csv` に記録し、ブラウザで現在値とグラフを表示（片方だけでも動く） | http://sanngou.local:8002 |
 | `publish.py` | `dust_log.csv` と `noise_log.csv` を5分ごとに gh-pages ブランチへ強制プッシュ（1コミットに上書き）。グラフ用は直近24時間の1分平均、CSVは直近7日の生データ。日ごとのデータ（`days/日付.json/.csv`、1分ごと、期限なし）も作る（終わった日は `~/sensor-days` に保存）。自分のファイルが更新されたら自動で再起動 | https://omoti12.github.io/raspi-sensor/ |
-| `wifi_roam.sh` | （停止中）電波が弱いとき強いWi-Fiへ切り替えるスクリプト。2Fで通信が切れる原因になったので cron を削除 | — |
+| `wifi_roam.sh` | 1分ごとに電波を確認し、弱い（50未満）ときに登録済みでより強いWi-Fiへ切り替え。切り替え先でネットに出られなければ元に戻す。`/etc/cron.d/wifi_roam` で root 実行（リポジトリ内のファイルを直接使う）、記録は `wifi_roam.log` | — |
 | `live.py` | 今の値（粉塵・個数・騒音の直近1分）を `/live` で返す（127.0.0.1:8003、systemd `sensor-live`）。Tailscale Funnel（`tailscale funnel --bg 8003`）で公開し、公開ページのカードが5秒ごとに読む | https://sanngou.taildf0ddf.ts.net/live |
 | `noise.py` | 騒音測定。`arecord` で録音し、numpyで1秒ごとの音量を計算して表示・`noise_log.csv` に記録 | — |
 
