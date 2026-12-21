@@ -97,9 +97,14 @@ Grove SHT31（I2C 0x44）の温度を見て、24V のシリコンラバーヒー
 |---|---|
 | 合図（16番ピン = GPIO23） | → 1kΩ → トランジスタ KSP2222A のベース（ベース–GND に 10kΩ） |
 | GND（14番ピン） | ブレッドボードのマイナスの列（24V のマイナスもここ） |
-| SHT31 | I2C（SDA=3番、SCL=5番、ほかのセンサーと共有）、3.3V、GND |
+| SHT31（Grove） | 専用の I2C（バス3）：赤=1番（3.3V）、黒=30番（GND）、白=29番（SDA）、黄=31番（SCL） |
 
 トランジスタのコレクタ → SSR（DRA1-CMXE100D6）の A2、SSR の +A1 → 24V のプラス。SSR の出力（+13・14）にヒーターをつなぎます。ラズパイと関係なく止める温度ヒューズ（109℃）とサーモスタット（100℃）も入れます。
+
+SHT31 用の I2C（バス3）は、`/boot/firmware/config.txt` の最後に次の1行を足して再起動すると使えます（3番・5番の I2C は HM3301 が使っているため分けています）。
+```
+dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=5,i2c_gpio_scl=6
+```
 
 ```
 python3 ~/raspi-sensor/heater_control.py --read     # SHT31 の温度が読めるか

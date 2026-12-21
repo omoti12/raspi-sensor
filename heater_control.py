@@ -18,7 +18,9 @@
 #   16番ピン（GPIO23）→ 1kΩ → トランジスタ（KSP2222A）のベース。ベースと GND のあいだに 10kΩ
 #   14番ピン（GND）→ ブレッドボードのマイナスの列（24V のマイナスもここにつなぐ）
 #   トランジスタ → SSR（DRA1-CMXE100D6）→ ヒーター（24V 60W）
-#   SHT31：I2C（SDA=3番、SCL=5番、ほかのセンサーと共有）、3.3V、GND
+#   SHT31：専用の I2C（バス3）。赤=1番（3.3V）、黒=30番（GND）、白=29番（SDA、GPIO5）、黄=31番（SCL、GPIO6）
+#     /boot/firmware/config.txt に dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=5,i2c_gpio_scl=6 を書いて再起動しておく
+#     （3番・5番の I2C は HM3301 が使っているので、線を共有しないで済むように分けた）
 #
 # 動かし方
 #   ふだんは systemd（heater-control.service）が自動で動かす
@@ -40,6 +42,7 @@ from safelog import Appender
 # ---- 設定値（systemd の Environment= で変えられる）----
 HEATER_PIN = os.environ.get("HEATER_PIN", "BOARD16")        # ヒーターの合図を出すピン（16番ピン = GPIO23）
 SHT31_ADDR = int(os.environ.get("HEATER_SHT31_ADDR", "0x44"), 0)    # SHT31 の I2C アドレス（Grove は 0x44）
+I2C_BUS = os.environ.get("HEATER_I2C_BUS", "3")             # SHT31 をつなぐ I2C（3 = 29番・31番ピンに作った専用の I2C）
 TARGET = float(os.environ.get("HEATER_TARGET", "40"))       # 設定温度[℃]。これ以上になったら切る
 BAND = float(os.environ.get("HEATER_BAND", "1"))            # 幅[℃]。設定温度 − 幅 より低くなったら入れる
 MAX_TEMP = float(os.environ.get("HEATER_MAX", "45"))        # 上限[℃]。これ以上なら必ず切る
@@ -65,7 +68,7 @@ def read_temp():
     for _ in range(3):              # 失敗したら3回までやり直す
         fd = None
         try:
-            fd = os.open("/dev/i2c-1", os.O_RDWR)
+            fd = os.open(f"/dev/i2c-{I2C_BUS}", os.O_RDWR)
             fcntl.ioctl(fd, 0x0703, SHT31_ADDR)     # 話す相手（I2C アドレス）を決める
             os.write(fd, bytes([0x24, 0x00]))       # 高精度で1回測る
             time.sleep(0.02)
@@ -128,7 +131,7 @@ def main():
         print("温度が読めません" if t is None else f"今の温度: {t:.1f}℃")
         return
     heater = DigitalOutputDevice(HEATER_PIN, initial_value=False)   # 最初は必ず OFF
-    print(f"ヒーター制御を始めました（設定 {TARGET}℃・幅 {BAND}℃・上限 {MAX_TEMP}℃・{HEATER_PIN}・SHT31 {SHT31_ADDR:#x}）", flush=True)
+    print(f"ヒーター制御を始めました（設定 {TARGET}℃・幅 {BAND}℃・上限 {MAX_TEMP}℃・{HEATER_PIN}・SHT31 i2c-{I2C_BUS} {SHT31_ADDR:#x}）", flush=True)
     log = Appender(LOG_PATH)
     if os.path.getsize(LOG_PATH) == 0:
         log.write(["日時", "温度(℃)", "ヒーター", "理由"])

@@ -11,6 +11,7 @@ Environment=HEATER_BAND=1
 Environment=HEATER_MAX=45
 Environment=HEATER_PIN=BOARD16
 Environment=HEATER_SHT31_ADDR=0x44
+Environment=HEATER_I2C_BUS=3
 ExecStart=/usr/bin/python3 /home/sanngouki/raspi-sensor/heater_control.py
 # 止まったら10秒後に再起動する。止まっているあいだ、ヒーターは必ず OFF
 Restart=always
