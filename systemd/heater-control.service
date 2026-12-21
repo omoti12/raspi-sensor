@@ -13,7 +13,7 @@ Environment=HEATER_MAX=45
 Environment=HEATER_MODE=pid
 # PID の強さ: P（1℃足りないと何%）・I（何秒かけて足すか）・D（何秒先まで見越すか）
 Environment=HEATER_KP=8
-Environment=HEATER_TI=180
+Environment=HEATER_TI=90
 Environment=HEATER_TD=15
 # 1秒に何回入り切りするか・強さの上限[%]（ヒーターが熱くなりすぎるなら下げる）
 Environment=HEATER_PWM_HZ=5
