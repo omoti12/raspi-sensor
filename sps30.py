@@ -43,8 +43,9 @@ def _unstuff(data):
 
 
 def find_port():
-    """SPS30 のシリアルポートを探す（抜き差しで ttyUSB1 などに変わっても見つける）。"""
-    ports = sorted(glob.glob("/dev/serial/by-id/*")) + sorted(glob.glob("/dev/ttyUSB*"))
+    """SPS30 のシリアルポートを探す（抜き差しで ttyUSB1 などに変わっても見つける）。
+    ほかの USB 機器（ヒーター用の温度計 CH340 など）を開いてしまわないよう、Sensirion のケーブルだけを選ぶ。"""
+    ports = sorted(glob.glob("/dev/serial/by-id/*Sensirion*"))
     if not ports:
         raise FileNotFoundError("SPS30 が見つかりません（USBを確認してください）")
     return ports[0]
