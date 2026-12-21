@@ -86,7 +86,9 @@ python3 ~/raspi-sensor/noise.py    # 騒音
 自動起動中の粉塵モニターとセンサーやマイクを取り合うので、試す前に `sudo systemctl stop dust-web noise` で止めてください。
 
 ## ヒーター制御
-Grove SHT31（I2C 0x44）の温度を見て、24V のシリコンラバーヒーター（60W）を SSR で制御します（`heater_control.py`）。
+温度計の温度を見て、24V のシリコンラバーヒーター（60W）を SSR で制御します（`heater_control.py`）。
+
+- 温度計は **USB の温度モジュール**（Y2Kb、CH340、約10秒ごとに温度を送ってくる）が既定です（`HEATER_SENSOR=usb`）。Grove SHT31（I2C）にするときは `HEATER_SENSOR=sht31`。
 
 - **PID 制御**で **40℃** に保ちます。1秒ごとに強さ（0〜100%）を決め、SSR を1秒に5回細かく入り切りして（PWM）その強さにします。
 - PID の強さ（`HEATER_KP`・`HEATER_TI`・`HEATER_TD`）と強さの上限（`HEATER_MAX_DUTY`）は service で変えられます。`HEATER_MODE=onoff` で前の入り切り（40℃で切り、39℃より下で入れる）に戻せます。
@@ -109,7 +111,7 @@ dtoverlay=i2c-gpio,bus=3,i2c_gpio_sda=5,i2c_gpio_scl=6
 ```
 
 ```
-python3 ~/raspi-sensor/heater_control.py --read     # SHT31 の温度が読めるか
+python3 ~/raspi-sensor/heater_control.py --read     # 温度計が読めるか（USB は15秒まで待つ）
 python3 ~/raspi-sensor/heater_control.py --test 3   # ヒーターを3秒だけ入れる（目を離さない）
 
 # 自動起動（サーモスタットを付けてから）
@@ -126,7 +128,7 @@ journalctl -u heater-control -n 20                  # ログを見る
 | `docs/index.html` | 公開ページ |
 | `sps30.py` / `pm25.py` | 粉塵センサー単体の読み取り |
 | `noise.py` | 騒音の測定・記録 |
-| `heater_control.py` | ヒーター制御（SHT31 の温度で SSR を PID 制御） |
+| `heater_control.py` | ヒーター制御（USB 温度計の温度で SSR を PID 制御） |
 | `safelog.py` | 記録ファイルを壊れにくく書く共通処理 |
 | `setup_dust.sh` / `systemd/` | 自動起動の設定 |
 | `CLAUDE.md` | 作業の引き継ぎメモ |

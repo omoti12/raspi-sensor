@@ -1,5 +1,5 @@
 [Unit]
-Description=ヒーター制御（Grove SHT31 の温度で SSR を PID 制御、16番ピン）
+Description=ヒーター制御（USB 温度計の温度で SSR を PID 制御、16番ピン）
 
 [Service]
 User=sanngouki
@@ -19,6 +19,9 @@ Environment=HEATER_TD=15
 Environment=HEATER_PWM_HZ=5
 Environment=HEATER_MAX_DUTY=100
 Environment=HEATER_PIN=BOARD16
+# 温度計: usb（Y2Kb の USB 温度モジュール、CH340）か sht31（Grove SHT31、I2C）
+Environment=HEATER_SENSOR=usb
+Environment=HEATER_USB_PORT=/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0
 Environment=HEATER_SHT31_ADDR=0x44
 Environment=HEATER_I2C_BUS=3
 ExecStart=/usr/bin/python3 /home/sanngouki/raspi-sensor/heater_control.py

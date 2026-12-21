@@ -34,6 +34,7 @@ import fcntl
 import json
 import os
 import sys
+import threading
 import time
 from datetime import datetime
 
@@ -43,6 +44,10 @@ from safelog import Appender
 
 # ---- 設定値（systemd の Environment= で変えられる）----
 HEATER_PIN = os.environ.get("HEATER_PIN", "BOARD16")        # ヒーターの合図を出すピン（16番ピン = GPIO23）
+SENSOR = os.environ.get("HEATER_SENSOR", "usb")            # 温度計: usb（Y2Kb の USB 温度モジュール）か sht31
+USB_PORT = os.environ.get("HEATER_USB_PORT", "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0")  # USB 温度計のポート
+USB_BAUD = int(os.environ.get("HEATER_USB_BAUD", "921600"))  # USB 温度計の通信速度（Y2Kb の出荷時の設定）
+USB_STALE = 30                                              # USB 温度計からこの秒数届かなければ「読めない」
 SHT31_ADDR = int(os.environ.get("HEATER_SHT31_ADDR", "0x44"), 0)    # SHT31 の I2C アドレス（Grove は 0x44）
 I2C_BUS = os.environ.get("HEATER_I2C_BUS", "3")             # SHT31 をつなぐ I2C（3 = 29番・31番ピンに作った専用の I2C）
 TARGET = float(os.environ.get("HEATER_TARGET", "40"))       # 設定温度[℃]。これ以上になったら切る
@@ -69,6 +74,46 @@ def crc8(data):
         for _ in range(8):
             crc = ((crc << 1) ^ 0x31) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
     return crc
+
+
+class UsbThermo:
+    """Y2Kb の USB 温度モジュール（Pt100 / K型熱電対）。「現在,平均,最大,最小」の行を約10秒ごとに送ってくる。
+    裏で受け取り続けて、最後に届いた温度と時刻を覚えておく"""
+
+    def __init__(self):
+        import serial                       # USB のときだけ使う
+        self.serial = serial
+        self.temp = None
+        self.ts = 0.0
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self):
+        while True:
+            try:
+                with self.serial.Serial(USB_PORT, USB_BAUD, timeout=2) as port:
+                    while True:
+                        line = port.readline()
+                        try:
+                            t = float(line.decode(errors="replace").split(",")[0])
+                        except ValueError:
+                            continue        # 途中の行などは飛ばす
+                        if -200 <= t <= 1300:
+                            self.temp, self.ts = t, time.time()
+            except (OSError, self.serial.SerialException):
+                time.sleep(2)               # 抜けた・開けないときは少し待ってつなぎ直す
+
+    def read(self):
+        """(温度, 届いた時刻)。しばらく届いていなければ温度は None"""
+        if time.time() - self.ts > USB_STALE:
+            return None, self.ts
+        return self.temp, self.ts
+
+
+def make_reader():
+    """温度を読む関数を返す。返す値: (温度[℃] か None, いつの値か)"""
+    if SENSOR == "usb":
+        return UsbThermo().read
+    return lambda: (read_temp(), time.time())
 
 
 def read_temp():
@@ -175,12 +220,18 @@ def main():
         test(min(float(sys.argv[2]), 60))   # 確認は60秒まで
         return
     if len(sys.argv) >= 2 and sys.argv[1] == "--read":
-        t = read_temp()                     # SHT31 が読めるかだけ確認する
+        reader = make_reader()              # 温度計が読めるかだけ確認する
+        t = None
+        for _ in range(15):                 # USB 温度計は約10秒ごとに届くので、15秒まで待つ
+            t, _ = reader()
+            if t is not None:
+                break
+            time.sleep(1)
         print("温度が読めません" if t is None else f"今の温度: {t:.1f}℃")
         return
     how = (f"PID（P {KP:g}・I {TI:g}秒・D {TD:g}秒・{PWM_HZ:g}Hz・強さ上限 {MAX_DUTY:g}%）" if MODE == "pid"
            else f"入り切り（幅 {BAND}℃）")
-    print(f"ヒーター制御を始めました（設定 {TARGET}℃・{how}・上限 {MAX_TEMP}℃・{HEATER_PIN}・SHT31 i2c-{I2C_BUS} {SHT31_ADDR:#x}）", flush=True)
+    print(f"ヒーター制御を始めました（設定 {TARGET}℃・{how}・上限 {MAX_TEMP}℃・{HEATER_PIN}・{sensor_name()}）", flush=True)
     if MODE == "pid":
         run_pid(HEATER_PIN)
     else:
@@ -192,6 +243,10 @@ def main():
             heater.off()            # 止まるときは必ず切る
             heater.close()
             log.close()
+
+
+def sensor_name():
+    return f"USB 温度計 {USB_PORT}" if SENSOR == "usb" else f"SHT31 i2c-{I2C_BUS} {SHT31_ADDR:#x}"
 
 
 def open_log():
@@ -206,9 +261,11 @@ def run_pid(heater_pin):
     """PID で決めた強さ[%]で、ヒーターを細かく入り切り（PWM）する"""
     heater = PWMOutputDevice(heater_pin, initial_value=0, frequency=PWM_HZ)    # 最初は必ず OFF
     log = None
+    reader = make_reader()
     pid = PID(KP, TI, TD)
+    duty = 0.0
+    last_sample = None
     full_since = rest_until = 0.0     # 100% で入れっぱなしになった時刻 / 休ませ終わる時刻
-    last_sec = None
     last_reason = None
     last_min = None
     try:
@@ -216,21 +273,25 @@ def run_pid(heater_pin):
         while True:
             now = datetime.now()
             now_sec = time.time()
-            temp = read_temp()
+            temp, sample = reader()
             stop = safety(temp, full_since > 0, full_since, rest_until, now_sec)
             if stop == "入りっぱなしの上限を超えた":
                 rest_until = now_sec + REST_MIN * 60
             if stop:
-                duty, reason = 0.0, stop
-                last_sec = None                     # 戻ったら時間の数え直し
+                heater.value = 0
+                reason = stop
+                last_sample = None                  # 戻ったら時間の数え直し
             else:
-                dt = INTERVAL if last_sec is None else min(now_sec - last_sec, 10)
-                last_sec = now_sec
-                duty = min(pid.update(temp, dt), MAX_DUTY)
-                if duty < 1:
-                    duty = 0.0
+                if sample != last_sample:           # 新しい温度が届いたときだけ強さを決め直す（USB は約10秒ごと）
+                    dt = INTERVAL if last_sample is None else min(sample - last_sample, 30)
+                    last_sample = sample
+                    duty = min(pid.update(temp, dt), MAX_DUTY)
+                    if duty < 1:
+                        duty = 0.0
+                heater.value = duty / 100
                 reason = "PID"
-            heater.value = duty / 100
+            if stop:
+                duty = 0.0
             if duty >= 100:
                 full_since = full_since or now_sec
             else:
@@ -254,13 +315,14 @@ def run_pid(heater_pin):
 
 def run_onoff(heater, log):
     """設定温度で入れたり切ったりするだけ（前のやり方）"""
+    reader = make_reader()
     on_since = rest_until = 0.0
     last_reason = None
     last_min = None
     while True:
         now = datetime.now()
         now_sec = time.time()
-        temp = read_temp()
+        temp, _ = reader()
         on, reason = decide(temp, heater.value == 1, on_since, rest_until, now_sec)
         if reason == "入りっぱなしの上限を超えた":
             rest_until = now_sec + REST_MIN * 60
