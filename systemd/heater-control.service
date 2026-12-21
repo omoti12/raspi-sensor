@@ -1,0 +1,20 @@
+[Unit]
+Description=ヒーター制御（Grove SHT31 の温度で SSR を入り切り、16番ピン）
+
+[Service]
+User=sanngouki
+WorkingDirectory=/home/sanngouki/raspi-sensor
+Environment=PYTHONUNBUFFERED=1
+# 設定温度[℃]（これ以上で切る）・幅[℃]（設定−幅より低いと入れる）・上限[℃]（これ以上は必ず切る）
+Environment=HEATER_TARGET=40
+Environment=HEATER_BAND=1
+Environment=HEATER_MAX=45
+Environment=HEATER_PIN=BOARD16
+Environment=HEATER_SHT31_ADDR=0x44
+ExecStart=/usr/bin/python3 /home/sanngouki/raspi-sensor/heater_control.py
+# 止まったら10秒後に再起動する。止まっているあいだ、ヒーターは必ず OFF
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

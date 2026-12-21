@@ -85,6 +85,32 @@ python3 ~/raspi-sensor/noise.py    # 騒音
 
 自動起動中の粉塵モニターとセンサーやマイクを取り合うので、試す前に `sudo systemctl stop dust-web noise` で止めてください。
 
+## ヒーター制御
+Grove SHT31（I2C 0x44）の温度を見て、24V のシリコンラバーヒーター（60W）を SSR で入り切りします（`heater_control.py`）。
+
+- 温度が **40℃** になったら切り、**39℃** より下がったら入れます。**45℃** 以上は必ず切ります。
+- 温度が読めないとき・30分入りっぱなしのとき（10分休ませる）・プログラムが止まったときも、必ず切ります。
+- 1分ごとに `~/heater_log.csv` に記録します。今の状態は `/dev/shm/heater.json`。
+- 設定は `systemd/heater-control.service` の `Environment=` で変えます。
+
+| つなぐところ | ラズパイ側 |
+|---|---|
+| 合図（16番ピン = GPIO23） | → 1kΩ → トランジスタ KSP2222A のベース（ベース–GND に 10kΩ） |
+| GND（14番ピン） | ブレッドボードのマイナスの列（24V のマイナスもここ） |
+| SHT31 | I2C（SDA=3番、SCL=5番、ほかのセンサーと共有）、3.3V、GND |
+
+トランジスタのコレクタ → SSR（DRA1-CMXE100D6）の A2、SSR の +A1 → 24V のプラス。SSR の出力（+13・14）にヒーターをつなぎます。ラズパイと関係なく止める温度ヒューズ（109℃）とサーモスタット（100℃）も入れます。
+
+```
+python3 ~/raspi-sensor/heater_control.py --read     # SHT31 の温度が読めるか
+python3 ~/raspi-sensor/heater_control.py --test 3   # ヒーターを3秒だけ入れる（目を離さない）
+
+# 自動起動（サーモスタットを付けてから）
+sudo cp ~/raspi-sensor/systemd/heater-control.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now heater-control
+journalctl -u heater-control -n 20                  # ログを見る
+```
+
 ## ファイル
 | ファイル | 内容 |
 |---|---|
@@ -93,6 +119,7 @@ python3 ~/raspi-sensor/noise.py    # 騒音
 | `docs/index.html` | 公開ページ |
 | `sps30.py` / `pm25.py` | 粉塵センサー単体の読み取り |
 | `noise.py` | 騒音の測定・記録 |
+| `heater_control.py` | ヒーター制御（SHT31 の温度で SSR を入り切り） |
 | `safelog.py` | 記録ファイルを壊れにくく書く共通処理 |
 | `setup_dust.sh` / `systemd/` | 自動起動の設定 |
 | `CLAUDE.md` | 作業の引き継ぎメモ |
