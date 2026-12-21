@@ -1,5 +1,5 @@
 [Unit]
-Description=ヒーター制御（Grove SHT31 の温度で SSR を入り切り、16番ピン）
+Description=ヒーター制御（Grove SHT31 の温度で SSR を PID 制御、16番ピン）
 
 [Service]
 User=sanngouki
@@ -9,6 +9,15 @@ Environment=PYTHONUNBUFFERED=1
 Environment=HEATER_TARGET=40
 Environment=HEATER_BAND=1
 Environment=HEATER_MAX=45
+# やり方: pid（強さを PID で決めて細かく入り切り）か onoff（入り切りだけ）
+Environment=HEATER_MODE=pid
+# PID の強さ: P（1℃足りないと何%）・I（何秒かけて足すか）・D（何秒先まで見越すか）
+Environment=HEATER_KP=8
+Environment=HEATER_TI=180
+Environment=HEATER_TD=15
+# 1秒に何回入り切りするか・強さの上限[%]（ヒーターが熱くなりすぎるなら下げる）
+Environment=HEATER_PWM_HZ=5
+Environment=HEATER_MAX_DUTY=100
 Environment=HEATER_PIN=BOARD16
 Environment=HEATER_SHT31_ADDR=0x44
 Environment=HEATER_I2C_BUS=3

@@ -86,10 +86,12 @@ python3 ~/raspi-sensor/noise.py    # 騒音
 自動起動中の粉塵モニターとセンサーやマイクを取り合うので、試す前に `sudo systemctl stop dust-web noise` で止めてください。
 
 ## ヒーター制御
-Grove SHT31（I2C 0x44）の温度を見て、24V のシリコンラバーヒーター（60W）を SSR で入り切りします（`heater_control.py`）。
+Grove SHT31（I2C 0x44）の温度を見て、24V のシリコンラバーヒーター（60W）を SSR で制御します（`heater_control.py`）。
 
-- 温度が **40℃** になったら切り、**39℃** より下がったら入れます。**45℃** 以上は必ず切ります。
-- 温度が読めないとき・30分入りっぱなしのとき（10分休ませる）・プログラムが止まったときも、必ず切ります。
+- **PID 制御**で **40℃** に保ちます。1秒ごとに強さ（0〜100%）を決め、SSR を1秒に5回細かく入り切りして（PWM）その強さにします。
+- PID の強さ（`HEATER_KP`・`HEATER_TI`・`HEATER_TD`）と強さの上限（`HEATER_MAX_DUTY`）は service で変えられます。`HEATER_MODE=onoff` で前の入り切り（40℃で切り、39℃より下で入れる）に戻せます。
+- **45℃** 以上は必ず切ります。
+- 温度が読めないとき・30分入りっぱなし（強さ100%が続く）のとき（10分休ませる）・プログラムが止まったときも、必ず切ります。
 - 1分ごとに `~/heater_log.csv` に記録します。今の状態は `/dev/shm/heater.json`。
 - 設定は `systemd/heater-control.service` の `Environment=` で変えます。
 
@@ -124,7 +126,7 @@ journalctl -u heater-control -n 20                  # ログを見る
 | `docs/index.html` | 公開ページ |
 | `sps30.py` / `pm25.py` | 粉塵センサー単体の読み取り |
 | `noise.py` | 騒音の測定・記録 |
-| `heater_control.py` | ヒーター制御（SHT31 の温度で SSR を入り切り） |
+| `heater_control.py` | ヒーター制御（SHT31 の温度で SSR を PID 制御） |
 | `safelog.py` | 記録ファイルを壊れにくく書く共通処理 |
 | `setup_dust.sh` / `systemd/` | 自動起動の設定 |
 | `CLAUDE.md` | 作業の引き継ぎメモ |

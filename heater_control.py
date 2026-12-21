@@ -2,10 +2,12 @@
 """ヒーター制御: SHT31 の温度を見て、ヒーター（SSR）を入れたり切ったりする。"""
 # ============================================================
 # このプログラムの役割
-#   5秒ごとに SHT31（Grove、I2C 0x44）の温度を読み、
-#     温度が「設定温度 − 幅」より低い → ヒーターを入れる
-#     温度が「設定温度」以上            → ヒーターを切る
-#   （そのあいだは今の状態のまま。入り切りをくり返しすぎないため）
+#   SHT31（Grove、I2C 0x44）の温度を読み、ヒーター（SSR）を入れたり切ったりする。やり方は2つ（HEATER_MODE）
+#   pid（ふだん）: 1秒ごとに、ヒーターに入れる強さ（0〜100%）を PID で決める。
+#     SSR を1秒に5回（HEATER_PWM_HZ）細かく入り切りして、その割合で強さを変える（PWM）
+#     P: 設定温度との差に比例して入れる / I: 差が続くぶんを足していく（ずっと少し足りない、をなくす）
+#     D: 温度の上がり方が速いと控える（行き過ぎを防ぐ）
+#   onoff: 設定温度 − 幅 より低いと入れ、設定温度以上で切る（そのあいだは今のまま）
 #
 # 安全のため、次のときは必ず切る（ふだんの入り切りより優先）
 #   ・温度が読めない（SHT31 が外れた・故障）
@@ -35,7 +37,7 @@ import sys
 import time
 from datetime import datetime
 
-from gpiozero import DigitalOutputDevice
+from gpiozero import DigitalOutputDevice, PWMOutputDevice
 
 from safelog import Appender
 
@@ -48,7 +50,13 @@ BAND = float(os.environ.get("HEATER_BAND", "1"))            # 幅[℃]。設定�
 MAX_TEMP = float(os.environ.get("HEATER_MAX", "45"))        # 上限[℃]。これ以上なら必ず切る
 MAX_ON_MIN = float(os.environ.get("HEATER_MAX_ON_MIN", "30"))   # 入りっぱなしの上限[分]
 REST_MIN = float(os.environ.get("HEATER_REST_MIN", "10"))   # 入りっぱなしの上限を超えたら、休ませる時間[分]
-INTERVAL = 5                                                # 確かめる間隔[秒]
+MODE = os.environ.get("HEATER_MODE", "pid")                # pid（割合を PID で決める）か onoff（入り切りだけ）
+KP = float(os.environ.get("HEATER_KP", "8"))                # P: 1℃足りないと 何% 入れるか
+TI = float(os.environ.get("HEATER_TI", "180"))              # I: 足りない分を何秒かけて足していくか（大きいほどゆっくり）。0 で使わない
+TD = float(os.environ.get("HEATER_TD", "15"))               # D: 温度の上がり方を何秒先まで見越して控えるか。0 で使わない
+PWM_HZ = float(os.environ.get("HEATER_PWM_HZ", "5"))        # 1秒に何回入り切りするか（PWM）
+MAX_DUTY = float(os.environ.get("HEATER_MAX_DUTY", "100"))  # 強さの上限[%]。ヒーターが熱くなりすぎるときに下げる
+INTERVAL = 1 if MODE == "pid" else 5                        # 確かめる間隔[秒]
 LOG_PATH = os.path.expanduser(os.environ.get("HEATER_LOG", "~/heater_log.csv"))   # 1分ごとの記録
 STATE_PATH = "/dev/shm/heater.json"                         # 今の状態（ほかのプログラムが見る用）
 
@@ -101,11 +109,51 @@ def decide(temp, is_on, on_since, rest_until, now_sec):
     return is_on, "そのまま"     # 幅の中は、今の状態のまま
 
 
-def write_state(now, temp, on, reason):
+def safety(temp, is_on, on_since, rest_until, now_sec):
+    """必ず切るときは、その理由を返す（PID より優先）。問題なければ None"""
+    if temp is None:
+        return "温度が読めない"
+    if temp >= MAX_TEMP:
+        return "上限の温度を超えた"
+    if now_sec < rest_until:
+        return "休ませ中"
+    if is_on and now_sec - on_since >= MAX_ON_MIN * 60:
+        return "入りっぱなしの上限を超えた"
+    return None
+
+
+class PID:
+    """設定温度との差から、ヒーターを入れる割合[%]（0〜100）を決める"""
+
+    def __init__(self, kp, ti, td):
+        self.kp, self.ti, self.td = kp, ti, td
+        self.integral = 0.0         # I の分[%]
+        self.last_temp = None
+        self.d_filtered = 0.0       # 温度の上がり方[℃/秒]（ばらつきをならしたもの）
+
+    def update(self, temp, dt):
+        err = TARGET - temp                         # プラスなら足りない
+        p = self.kp * err
+        if self.last_temp is not None and dt > 0:
+            slope = (temp - self.last_temp) / dt    # 設定温度を変えても跳ねないよう、温度の変化で見る
+            self.d_filtered += (slope - self.d_filtered) * 0.3
+        self.last_temp = temp
+        d = -self.kp * self.td * self.d_filtered
+        if self.ti > 0:
+            new_i = self.integral + self.kp * err * dt / self.ti
+            raw = p + new_i + d
+            # 出しきっているのにさらに足す（またはその逆）ことはしない（I がたまりすぎて行き過ぎるのを防ぐ）
+            if not ((raw > 100 and err > 0) or (raw < 0 and err < 0)):
+                self.integral = max(0.0, min(100.0, new_i))
+        return max(0.0, min(100.0, p + self.integral + d))
+
+
+def write_state(now, temp, on, reason, duty=None):
     """今の状態を heater.json に書く（置き換えで更新する）"""
     with open(STATE_PATH + ".tmp", "w", encoding="utf-8") as f:
         json.dump({"iso": now.astimezone().isoformat(timespec="seconds"), "on": on, "reason": reason,
-                   "temp": temp, "target": TARGET, "band": BAND, "max": MAX_TEMP}, f, ensure_ascii=False)
+                   "temp": temp, "target": TARGET, "band": BAND, "max": MAX_TEMP, "mode": MODE,
+                   "duty": None if duty is None else round(duty, 1)}, f, ensure_ascii=False)
     os.replace(STATE_PATH + ".tmp", STATE_PATH)
 
 
@@ -130,41 +178,107 @@ def main():
         t = read_temp()                     # SHT31 が読めるかだけ確認する
         print("温度が読めません" if t is None else f"今の温度: {t:.1f}℃")
         return
-    heater = DigitalOutputDevice(HEATER_PIN, initial_value=False)   # 最初は必ず OFF
-    print(f"ヒーター制御を始めました（設定 {TARGET}℃・幅 {BAND}℃・上限 {MAX_TEMP}℃・{HEATER_PIN}・SHT31 i2c-{I2C_BUS} {SHT31_ADDR:#x}）", flush=True)
+    how = (f"PID（P {KP:g}・I {TI:g}秒・D {TD:g}秒・{PWM_HZ:g}Hz・強さ上限 {MAX_DUTY:g}%）" if MODE == "pid"
+           else f"入り切り（幅 {BAND}℃）")
+    print(f"ヒーター制御を始めました（設定 {TARGET}℃・{how}・上限 {MAX_TEMP}℃・{HEATER_PIN}・SHT31 i2c-{I2C_BUS} {SHT31_ADDR:#x}）", flush=True)
+    if MODE == "pid":
+        run_pid(HEATER_PIN)
+    else:
+        heater = DigitalOutputDevice(HEATER_PIN, initial_value=False)   # 最初は必ず OFF
+        log = open_log()
+        try:
+            run_onoff(heater, log)
+        finally:
+            heater.off()            # 止まるときは必ず切る
+            heater.close()
+            log.close()
+
+
+def open_log():
+    """1分ごとの記録ファイルを開く（新しいときは見出しを書く）"""
     log = Appender(LOG_PATH)
     if os.path.getsize(LOG_PATH) == 0:
-        log.write(["日時", "温度(℃)", "ヒーター", "理由"])
-    on_since = rest_until = 0.0
+        log.write(["日時", "温度(℃)", "ヒーター", "理由", "出力(%)"])
+    return log
+
+
+def run_pid(heater_pin):
+    """PID で決めた強さ[%]で、ヒーターを細かく入り切り（PWM）する"""
+    heater = PWMOutputDevice(heater_pin, initial_value=0, frequency=PWM_HZ)    # 最初は必ず OFF
+    log = None
+    pid = PID(KP, TI, TD)
+    full_since = rest_until = 0.0     # 100% で入れっぱなしになった時刻 / 休ませ終わる時刻
+    last_sec = None
     last_reason = None
     last_min = None
     try:
+        log = open_log()
         while True:
             now = datetime.now()
             now_sec = time.time()
             temp = read_temp()
-            on, reason = decide(temp, heater.value == 1, on_since, rest_until, now_sec)
-            if reason == "入りっぱなしの上限を超えた":
+            stop = safety(temp, full_since > 0, full_since, rest_until, now_sec)
+            if stop == "入りっぱなしの上限を超えた":
                 rest_until = now_sec + REST_MIN * 60
-            if on and heater.value != 1:
-                heater.on()
-                on_since = now_sec
-            elif not on and heater.value == 1:
-                heater.off()
-            if reason != last_reason and reason != "そのまま":
+            if stop:
+                duty, reason = 0.0, stop
+                last_sec = None                     # 戻ったら時間の数え直し
+            else:
+                dt = INTERVAL if last_sec is None else min(now_sec - last_sec, 10)
+                last_sec = now_sec
+                duty = min(pid.update(temp, dt), MAX_DUTY)
+                if duty < 1:
+                    duty = 0.0
+                reason = "PID"
+            heater.value = duty / 100
+            if duty >= 100:
+                full_since = full_since or now_sec
+            else:
+                full_since = 0.0
+            if reason != last_reason:
                 t = "--" if temp is None else f"{temp:.1f}"
-                print(f"{now:%H:%M:%S}  {'ON ' if on else 'OFF'}  {reason}（温度 {t}℃）", flush=True)
+                print(f"{now:%H:%M:%S}  {reason}（温度 {t}℃）", flush=True)
                 last_reason = reason
-            write_state(now, temp, on, reason)
+            write_state(now, temp, duty > 0, reason, None if stop else duty)
             if now.minute != last_min:
                 log.write([now.strftime("%Y-%m-%d %H:%M:%S"), "" if temp is None else f"{temp:.1f}",
-                           "ON" if on else "OFF", reason])
+                           "ON" if duty > 0 else "OFF", reason, "" if stop else f"{duty:.0f}"])
                 last_min = now.minute
             time.sleep(INTERVAL)
     finally:
         heater.off()            # 止まるときは必ず切る
         heater.close()
-        log.close()
+        if log:
+            log.close()
+
+
+def run_onoff(heater, log):
+    """設定温度で入れたり切ったりするだけ（前のやり方）"""
+    on_since = rest_until = 0.0
+    last_reason = None
+    last_min = None
+    while True:
+        now = datetime.now()
+        now_sec = time.time()
+        temp = read_temp()
+        on, reason = decide(temp, heater.value == 1, on_since, rest_until, now_sec)
+        if reason == "入りっぱなしの上限を超えた":
+            rest_until = now_sec + REST_MIN * 60
+        if on and heater.value != 1:
+            heater.on()
+            on_since = now_sec
+        elif not on and heater.value == 1:
+            heater.off()
+        if reason != last_reason and reason != "そのまま":
+            t = "--" if temp is None else f"{temp:.1f}"
+            print(f"{now:%H:%M:%S}  {'ON ' if on else 'OFF'}  {reason}（温度 {t}℃）", flush=True)
+            last_reason = reason
+        write_state(now, temp, on, reason)
+        if now.minute != last_min:
+            log.write([now.strftime("%Y-%m-%d %H:%M:%S"), "" if temp is None else f"{temp:.1f}",
+                       "ON" if on else "OFF", reason, ""])
+            last_min = now.minute
+        time.sleep(INTERVAL)
 
 
 # このファイルを直接実行したときの入口
