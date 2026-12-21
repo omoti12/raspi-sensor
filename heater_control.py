@@ -292,6 +292,9 @@ def run_pid(heater_pin):
                     duty = min(pid.update(temp, dt), MAX_DUTY)
                     if duty < 1:
                         duty = 0.0
+                    # 温度が届くたびに表示する（動いているのが見えるように）
+                    print(f"{now:%H:%M:%S}  温度 {temp:5.1f}℃  強さ {duty:3.0f}%"
+                          f"  （P {pid.kp * (TARGET - temp):+.0f} / I {pid.integral:+.0f}）", flush=True)
                 heater.value = duty / 100
                 reason = "PID"
             if stop:
@@ -349,4 +352,7 @@ def run_onoff(heater, log):
 
 # このファイルを直接実行したときの入口
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n止めました（ヒーターは切りました）", flush=True)
