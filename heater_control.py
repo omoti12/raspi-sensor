@@ -93,10 +93,14 @@ class UsbThermo:
                 with self.serial.Serial(USB_PORT, USB_BAUD, timeout=2) as port:
                     while True:
                         line = port.readline()
+                        parts = line.decode(errors="replace").strip().split(",")
+                        if not line.endswith(b"\n") or len(parts) != 4:
+                            continue        # 途中から読んだ行・壊れた行は飛ばす（ちぎれた行を温度と取りちがえない）
                         try:
-                            t = float(line.decode(errors="replace").split(",")[0])
+                            t = float(parts[0])
+                            [float(x) for x in parts[1:]]
                         except ValueError:
-                            continue        # 途中の行などは飛ばす
+                            continue
                         if -200 <= t <= 1300:
                             self.temp, self.ts = t, time.time()
             except (OSError, self.serial.SerialException):
