@@ -12,12 +12,12 @@ Environment=HEATER_MAX=45
 # やり方: pid（強さを PID で決めて細かく入り切り）か onoff（入り切りだけ）
 Environment=HEATER_MODE=pid
 # PID の強さ: P（1℃足りないと何%）・I（何秒かけて足すか）・D（何秒先まで見越すか）
-Environment=HEATER_KP=8
-Environment=HEATER_TI=90
+Environment=HEATER_KP=5
+Environment=HEATER_TI=120
 Environment=HEATER_TD=15
 # 1秒に何回入り切りするか・強さの上限[%]（ヒーターが熱くなりすぎるなら下げる）
 Environment=HEATER_PWM_HZ=5
-Environment=HEATER_MAX_DUTY=100
+Environment=HEATER_MAX_DUTY=40
 Environment=HEATER_PIN=BOARD16
 # 温度計: usb（Y2Kb の USB 温度モジュール、CH340）か sht31（Grove SHT31、I2C）
 Environment=HEATER_SENSOR=usb
