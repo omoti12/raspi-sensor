@@ -104,7 +104,8 @@ def heater():
         return None
     return {"t": int(t * 1000), "temp": h.get("temp"), "duty": h.get("duty"), "on": h.get("on"),
             "reason": h.get("reason"), "target": h.get("target"), "max": h.get("max"),
-            "run": h.get("run"), "recent": h.get("recent") or []}
+            "run": h.get("run"), "recent": h.get("recent") or [],
+            "max_duty": h.get("max_duty"), "kp": h.get("kp"), "ti": h.get("ti"), "td": h.get("td")}
 
 
 def password_ok(password):

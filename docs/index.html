@@ -120,6 +120,7 @@ table.nums td.out{color:var(--warn);font-weight:700}
    <span class="state" id="hState">状態を読み込み中…</span>
    <input type="password" id="hPass" placeholder="パスワード" autocomplete="current-password" aria-label="パスワード">
    <button class="go" id="hStart">動かす</button><button class="stop" id="hStop">止める</button>
+   <div class="msg" id="hSet"></div>
    <div class="msg" id="hMsg">動かす・止めるには、パスワードが要ります。</div>
   </div>
   <div class="ctl"><div></div>
@@ -381,6 +382,8 @@ function heaterState() {
   if (!live) { el.textContent = "ラズパイにつながりません"; return; }
   if (!h) { el.textContent = "⚫ ヒーター制御のプログラムが止まっています"; return; }
   el.textContent = h.run === false ? "⏸ 止めています" : (h.reason === "PID" ? "🟢 動いています" : `🟠 動いていますが切っています（${h.reason}）`);
+  const st = document.getElementById("hSet");
+  if (st) st.textContent = h.max_duty == null ? "" : `設定：${h.target}℃（±0.5℃）・強さの上限 ${h.max_duty}%・安全のため ${h.max}℃ で必ず切る・PID（P ${h.kp} / I ${h.ti}秒 / D ${h.td}秒）`;
 }
 
 // 10秒ごとの数字（ターミナルに出ているのと同じもの）

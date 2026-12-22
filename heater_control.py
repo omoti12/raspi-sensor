@@ -218,6 +218,7 @@ def write_state(now, temp, on, reason, duty=None, recent=None):
         json.dump({"iso": now.astimezone().isoformat(timespec="seconds"), "on": on, "reason": reason,
                    "temp": temp, "target": TARGET, "band": BAND, "max": MAX_TEMP, "mode": MODE,
                    "duty": None if duty is None else round(duty, 1), "run": run_allowed(),
+                   "max_duty": MAX_DUTY, "kp": KP, "ti": TI, "td": TD,
                    "recent": list(recent or [])}, f, ensure_ascii=False)
     os.replace(STATE_PATH + ".tmp", STATE_PATH)
 
