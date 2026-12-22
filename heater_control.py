@@ -59,6 +59,7 @@ MODE = os.environ.get("HEATER_MODE", "pid")                # pid（割合を PID
 KP = float(os.environ.get("HEATER_KP", "5"))                # P: 1℃足りないと 何% 入れるか
 TI = float(os.environ.get("HEATER_TI", "120"))              # I: 足りない分を何秒かけて足していくか（大きいほどゆっくり）。0 で使わない
 TD = float(os.environ.get("HEATER_TD", "15"))               # D: 温度の上がり方を何秒先まで見越して控えるか。0 で使わない
+I_BAND = float(os.environ.get("HEATER_I_BAND", "100"))     # I をためるのは、設定温度との差がこの℃以内のときだけ（100 = いつでもためる。小さくしすぎると設定温度の手前で止まる）
 PWM_HZ = float(os.environ.get("HEATER_PWM_HZ", "5"))        # 1秒に何回入り切りするか（PWM）
 MAX_DUTY = float(os.environ.get("HEATER_MAX_DUTY", "40"))  # 強さの上限[%]。ヒーターが熱くなりすぎるときに下げる
 INTERVAL = 1 if MODE == "pid" else 5                        # 確かめる間隔[秒]
@@ -188,13 +189,14 @@ class PID:
             self.d_filtered += (slope - self.d_filtered) * 0.3
         self.last_temp = temp
         d = -self.kp * self.td * self.d_filtered
-        if self.ti > 0:
+        top = MAX_DUTY                              # 出せる強さの上限（強さ上限で止まっているなら、それ以上はためない）
+        if self.ti > 0 and abs(err) <= I_BAND:      # I は設定温度の近くでだけためる（遠いうちにためると行き過ぎる）
             new_i = self.integral + self.kp * err * dt / self.ti
             raw = p + new_i + d
             # 出しきっているのにさらに足す（またはその逆）ことはしない（I がたまりすぎて行き過ぎるのを防ぐ）
-            if not ((raw > 100 and err > 0) or (raw < 0 and err < 0)):
-                self.integral = max(0.0, min(100.0, new_i))
-        return max(0.0, min(100.0, p + self.integral + d))
+            if not ((raw > top and err > 0) or (raw < 0 and err < 0)):
+                self.integral = max(0.0, min(top, new_i))
+        return max(0.0, min(top, p + self.integral + d))
 
 
 def write_state(now, temp, on, reason, duty=None):
