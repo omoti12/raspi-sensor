@@ -19,6 +19,8 @@ NOISE_LOG = os.path.expanduser("~/noise_log.csv")
 HEATER_STATE = "/dev/shm/heater.json"   # ヒーター制御（heater_control.py）の今の状態
 HEATER_CONTROL = os.path.expanduser("~/.heater_control.json")       # 「動かす／止める」（heater_control.py が読む）
 PASSWORD_FILE = os.path.expanduser("~/.config/heater/password.json")  # heater_password.py で作る（ハッシュだけ）
+TARGET_RANGE = (15, 42)                 # サイトから決められる設定温度[℃]（安全の上限45℃より3℃以上低く）
+DUTY_RANGE = (10, 70)                   # サイトから決められる強さの上限[%]（サーモスタットと温度ヒューズを付けるまで70%まで）
 MAX_FAILS, LOCK_SEC = 5, 15 * 60        # パスワードを5回まちがえたら15分は受け付けない
 fails = []                              # まちがえた時刻
 locked_until = 0.0
@@ -127,8 +129,19 @@ def control(body):
         action, password = req.get("action"), str(req.get("password", ""))
     except (ValueError, AttributeError):
         return 400, {"ok": False, "error": "送られた中身が読めません"}
-    if action not in ("start", "stop"):
-        return 400, {"ok": False, "error": "start か stop を指定してください"}
+    if action not in ("start", "stop", "set"):
+        return 400, {"ok": False, "error": "start・stop・set のどれかを指定してください"}
+    new = {}
+    if action == "set":
+        try:
+            new["target"] = round(float(req["target"]), 1)
+            new["max_duty"] = round(float(req["max_duty"]))
+        except (KeyError, TypeError, ValueError):
+            return 400, {"ok": False, "error": "設定温度と強さの上限を数字で入れてください"}
+        if not TARGET_RANGE[0] <= new["target"] <= TARGET_RANGE[1]:
+            return 400, {"ok": False, "error": f"設定温度は {TARGET_RANGE[0]}〜{TARGET_RANGE[1]}℃ にしてください"}
+        if not DUTY_RANGE[0] <= new["max_duty"] <= DUTY_RANGE[1]:
+            return 400, {"ok": False, "error": f"強さの上限は {DUTY_RANGE[0]}〜{DUTY_RANGE[1]}% にしてください"}
     with lock:
         now = time.time()
         if now < locked_until:
@@ -143,12 +156,25 @@ def control(body):
                 print(f"{datetime.datetime.now():%m/%d %H:%M:%S} パスワードを{MAX_FAILS}回まちがえたので15分止めます", flush=True)
             return 401, {"ok": False, "error": "パスワードがちがいます"}
         fails.clear()
-        run = action == "start"
+        try:
+            with open(HEATER_CONTROL, encoding="utf-8") as f:
+                cur = json.load(f)
+            if not isinstance(cur, dict):
+                cur = {}
+        except (OSError, ValueError):
+            cur = {}
+        if action == "set":
+            cur.update(new)
+            what = f"設定 {new['target']:g}℃・上限 {new['max_duty']}%"
+        else:
+            cur["run"] = action == "start"
+            what = "動かす" if cur["run"] else "止める"
+        cur["at"] = datetime.datetime.now().isoformat(timespec="seconds")
         with open(HEATER_CONTROL + ".tmp", "w", encoding="utf-8") as f:
-            json.dump({"run": run, "at": datetime.datetime.now().isoformat(timespec="seconds")}, f)
+            json.dump(cur, f)
         os.replace(HEATER_CONTROL + ".tmp", HEATER_CONTROL)
-        print(f"{datetime.datetime.now():%m/%d %H:%M:%S} サイトから「{'動かす' if run else '止める'}」", flush=True)
-        return 200, {"ok": True, "run": run}
+        print(f"{datetime.datetime.now():%m/%d %H:%M:%S} サイトから「{what}」", flush=True)
+        return 200, {"ok": True, "run": cur.get("run"), "action": action}
 
 
 class Handler(BaseHTTPRequestHandler):

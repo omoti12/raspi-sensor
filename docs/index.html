@@ -121,6 +121,14 @@ table.nums td.out{color:var(--warn);font-weight:700}
    <input type="password" id="hPass" placeholder="パスワード" autocomplete="current-password" aria-label="パスワード">
    <button class="go" id="hStart">動かす</button><button class="stop" id="hStop">止める</button>
    <div class="msg" id="hSet"></div>
+   <details class="msg" id="hSetBox"><summary>設定を変える</summary>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px">
+     <label>設定温度 <input type="number" id="hTarget" min="15" max="42" step="0.5" style="width:80px">℃（15〜42）</label>
+     <label>強さの上限 <input type="number" id="hDuty" min="10" max="70" step="5" style="width:70px">%（10〜70）</label>
+     <button id="hSave">設定を送る</button>
+    </div>
+    <div>上のパスワード欄にパスワードを入れてから押してください。</div>
+   </details>
    <div class="msg" id="hMsg">動かす・止めるには、パスワードが要ります。</div>
   </div>
   <div class="ctl"><div></div>
@@ -383,6 +391,9 @@ function heaterState() {
   if (!h) { el.textContent = "⚫ ヒーター制御のプログラムが止まっています"; return; }
   el.textContent = h.run === false ? "⏸ 止めています" : (h.reason === "PID" ? "🟢 動いています" : `🟠 動いていますが切っています（${h.reason}）`);
   const st = document.getElementById("hSet");
+  const ti = document.getElementById("hTarget"), du = document.getElementById("hDuty");
+  if (ti && !ti.value && h.target != null) ti.value = h.target;
+  if (du && !du.value && h.max_duty != null) du.value = h.max_duty;
   if (st) st.textContent = h.max_duty == null ? "" : `設定：${h.target}℃（±0.5℃）・強さの上限 ${h.max_duty}%・安全のため ${h.max}℃ で必ず切る・PID（P ${h.kp} / I ${h.ti}秒 / D ${h.td}秒）`;
 }
 
@@ -408,13 +419,21 @@ async function heaterSend(action) {
   const pass = document.getElementById("hPass").value, msg = document.getElementById("hMsg");
   if (!pass) { msg.textContent = "パスワードを入れてください"; msg.className = "msg err"; return; }
   if (action === "start" && !confirm("ヒーターを動かします。よろしいですか？")) return;
+  const body = {action, password: pass};
+  if (action === "set") {
+    body.target = parseFloat(document.getElementById("hTarget").value);
+    body.max_duty = parseFloat(document.getElementById("hDuty").value);
+    if (isNaN(body.target) || isNaN(body.max_duty)) { msg.textContent = "設定温度と強さの上限を入れてください"; msg.className = "msg err"; return; }
+    if (!confirm(`設定温度 ${body.target}℃・強さの上限 ${body.max_duty}% にします。よろしいですか？`)) return;
+  }
   msg.textContent = "送っています…"; msg.className = "msg";
   try {
     const res = await fetch(LIVE_URL.replace(/\/live$/, "/heater"), {method: "POST",
-      headers: {"Content-Type": "text/plain"}, body: JSON.stringify({action, password: pass})});
+      headers: {"Content-Type": "text/plain"}, body: JSON.stringify(body)});
     const r = await res.json();
     if (r.ok) {
-      msg.textContent = r.run ? "「動かす」を送りました。数秒で反映されます" : "「止める」を送りました。ヒーターは数秒で切れます";
+      msg.textContent = r.action === "set" ? "設定を送りました。数秒で反映されます"
+        : r.run ? "「動かす」を送りました。数秒で反映されます" : "「止める」を送りました。ヒーターは数秒で切れます";
       msg.className = "msg";
       document.getElementById("hPass").value = "";
       setTimeout(loadLive, 1500);
@@ -525,6 +544,7 @@ async function loadLive() {
 document.getElementById("day").onchange = e => setDay(e.target.value);
 document.getElementById("hStart").onclick = () => heaterSend("start");
 document.getElementById("hStop").onclick = () => heaterSend("stop");
+document.getElementById("hSave").onclick = () => heaterSend("set");
 document.getElementById("prev").onclick = () => {
   const i = days.indexOf(day);
   if (day === "recent") setDay(days[days.length - 1]);

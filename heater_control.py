@@ -71,6 +71,25 @@ CONTROL_PATH = os.path.expanduser("~/.heater_control.json")  # サイトの「�
 WAIT_FOR_START = os.environ.get("HEATER_WAIT_FOR_START", "0") == "1"  # 1 = サイトで「動かす」を押すまで待つ（自動起動用）
 
 
+def load_settings():
+    """サイトで変えた設定温度・強さの上限があれば使う（なければ起動時の値のまま）。毎秒よぶ"""
+    global TARGET, MAX_DUTY
+    try:
+        with open(CONTROL_PATH, encoding="utf-8") as f:
+            c = json.load(f)
+        t, m = c.get("target"), c.get("max_duty")
+        if isinstance(t, (int, float)) and 10 <= t <= MAX_TEMP - 3:     # 安全の上限より3℃以上低いときだけ
+            if t != TARGET:
+                print(f"{datetime.now():%H:%M:%S}  設定温度を {t:g}℃ にしました（サイトから）", flush=True)
+            TARGET = float(t)
+        if isinstance(m, (int, float)) and 5 <= m <= 100:
+            if m != MAX_DUTY:
+                print(f"{datetime.now():%H:%M:%S}  強さの上限を {m:g}% にしました（サイトから）", flush=True)
+            MAX_DUTY = float(m)
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def run_allowed():
     """サイトで「止める」が押されていたら False。押されたことがなければ、手で動かしたときは True、自動起動のときは False"""
     try:
@@ -297,6 +316,7 @@ def run_pid(heater_pin):
             now = datetime.now()
             now_sec = time.time()
             temp, sample = reader()
+            load_settings()
             stop = "サイトで止めています" if not run_allowed() else safety(temp, full_since > 0, full_since, rest_until, now_sec)
             if stop == "入りっぱなしの上限を超えた":
                 rest_until = now_sec + REST_MIN * 60
@@ -354,6 +374,7 @@ def run_onoff(heater, log):
     while True:
         now = datetime.now()
         now_sec = time.time()
+        load_settings()
         temp, _ = reader()
         on, reason = decide(temp, heater.value == 1, on_since, rest_until, now_sec)
         if not run_allowed():
