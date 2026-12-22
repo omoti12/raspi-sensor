@@ -56,8 +56,8 @@ MAX_TEMP = float(os.environ.get("HEATER_MAX", "45"))        # 上限[℃]。こ�
 MAX_ON_MIN = float(os.environ.get("HEATER_MAX_ON_MIN", "30"))   # 入りっぱなしの上限[分]
 REST_MIN = float(os.environ.get("HEATER_REST_MIN", "10"))   # 入りっぱなしの上限を超えたら、休ませる時間[分]
 MODE = os.environ.get("HEATER_MODE", "pid")                # pid（割合を PID で決める）か onoff（入り切りだけ）
-KP = float(os.environ.get("HEATER_KP", "5"))                # P: 1℃足りないと 何% 入れるか
-TI = float(os.environ.get("HEATER_TI", "120"))              # I: 足りない分を何秒かけて足していくか（大きいほどゆっくり）。0 で使わない
+KP = float(os.environ.get("HEATER_KP", "8"))                # P: 1℃足りないと 何% 入れるか
+TI = float(os.environ.get("HEATER_TI", "90"))              # I: 足りない分を何秒かけて足していくか（大きいほどゆっくり）。0 で使わない
 TD = float(os.environ.get("HEATER_TD", "15"))               # D: 温度の上がり方を何秒先まで見越して控えるか。0 で使わない
 I_BAND = float(os.environ.get("HEATER_I_BAND", "100"))     # I をためるのは、設定温度との差がこの℃以内のときだけ（100 = いつでもためる。小さくしすぎると設定温度の手前で止まる）
 PWM_HZ = float(os.environ.get("HEATER_PWM_HZ", "5"))        # 1秒に何回入り切りするか（PWM）
