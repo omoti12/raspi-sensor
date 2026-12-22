@@ -269,6 +269,7 @@ def run_pid(heater_pin):
     pid = PID(KP, TI, TD)
     duty = 0.0
     last_sample = None
+    last_print = 0.0
     full_since = rest_until = 0.0     # 100% で入れっぱなしになった時刻 / 休ませ終わる時刻
     last_reason = None
     last_min = None
@@ -292,9 +293,11 @@ def run_pid(heater_pin):
                     duty = min(pid.update(temp, dt), MAX_DUTY)
                     if duty < 1:
                         duty = 0.0
-                    # 温度が届くたびに表示する（動いているのが見えるように）
-                    print(f"{now:%H:%M:%S}  温度 {temp:5.1f}℃  強さ {duty:3.0f}%"
-                          f"  （P {pid.kp * (TARGET - temp):+.0f} / I {pid.integral:+.0f}）", flush=True)
+                    # 10秒ごとに表示する（動いているのが見えるように。1秒ごとだと流れすぎる）
+                    if now_sec - last_print >= 9.5:
+                        last_print = now_sec
+                        print(f"{now:%H:%M:%S}  温度 {temp:5.2f}℃  強さ {duty:3.0f}%"
+                              f"  （P {pid.kp * (TARGET - temp):+.0f} / I {pid.integral:+.0f}）", flush=True)
                 heater.value = duty / 100
                 reason = "PID"
             if stop:
