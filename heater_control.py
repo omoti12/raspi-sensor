@@ -12,7 +12,8 @@
 # 安全のため、次のときは必ず切る（ふだんの入り切りより優先）
 #   ・温度が読めない（SHT31 が外れた・故障）
 #   ・温度が上限（HEATER_MAX）以上
-#   ・入りっぱなしが上限の時間（HEATER_MAX_ON_MIN）を超えた → 温まらない＝どこかおかしい。休ませる
+#   ・入りっぱなし（強さ上限のまま）が上限の時間（HEATER_MAX_ON_MIN）を超えた → 温まらない＝どこかおかしい。休ませる
+#   ・公開ページで「止める」が押された（~/.heater_control.json。パスワードが要る。live.py が書く）
 #   ・このプログラムやラズパイが止まった → ピンが出なくなり、回路の 10kΩ で必ず OFF
 #   ラズパイと関係ない安全装置（温度ヒューズ・サーモスタット）は、回路の側で別に入れる
 #
@@ -36,6 +37,7 @@ import os
 import sys
 import threading
 import time
+from collections import deque
 from datetime import datetime
 
 from gpiozero import DigitalOutputDevice, PWMOutputDevice
@@ -65,6 +67,17 @@ MAX_DUTY = float(os.environ.get("HEATER_MAX_DUTY", "40"))  # 強さの上限[%]�
 INTERVAL = 1 if MODE == "pid" else 5                        # 確かめる間隔[秒]
 LOG_PATH = os.path.expanduser(os.environ.get("HEATER_LOG", "~/heater_log.csv"))   # 1分ごとの記録
 STATE_PATH = "/dev/shm/heater.json"                         # 今の状態（ほかのプログラムが見る用）
+CONTROL_PATH = os.path.expanduser("~/.heater_control.json")  # サイトの「動かす／止める」（live.py が書く）
+WAIT_FOR_START = os.environ.get("HEATER_WAIT_FOR_START", "0") == "1"  # 1 = サイトで「動かす」を押すまで待つ（自動起動用）
+
+
+def run_allowed():
+    """サイトで「止める」が押されていたら False。押されたことがなければ、手で動かしたときは True、自動起動のときは False"""
+    try:
+        with open(CONTROL_PATH, encoding="utf-8") as f:
+            return bool(json.load(f).get("run"))
+    except (OSError, ValueError, AttributeError):
+        return not WAIT_FOR_START
 
 
 def crc8(data):
@@ -199,12 +212,13 @@ class PID:
         return max(0.0, min(top, p + self.integral + d))
 
 
-def write_state(now, temp, on, reason, duty=None):
-    """今の状態を heater.json に書く（置き換えで更新する）"""
+def write_state(now, temp, on, reason, duty=None, recent=None):
+    """今の状態を heater.json に書く（置き換えで更新する）。recent は10秒ごとの表示（サイトの一覧用）"""
     with open(STATE_PATH + ".tmp", "w", encoding="utf-8") as f:
         json.dump({"iso": now.astimezone().isoformat(timespec="seconds"), "on": on, "reason": reason,
                    "temp": temp, "target": TARGET, "band": BAND, "max": MAX_TEMP, "mode": MODE,
-                   "duty": None if duty is None else round(duty, 1)}, f, ensure_ascii=False)
+                   "duty": None if duty is None else round(duty, 1), "run": run_allowed(),
+                   "recent": list(recent or [])}, f, ensure_ascii=False)
     os.replace(STATE_PATH + ".tmp", STATE_PATH)
 
 
@@ -272,6 +286,7 @@ def run_pid(heater_pin):
     duty = 0.0
     last_sample = None
     last_print = 0.0
+    recent = deque(maxlen=90)       # 10秒ごとの表示を15分ぶん（サイトの一覧用）
     full_since = rest_until = 0.0     # 100% で入れっぱなしになった時刻 / 休ませ終わる時刻
     last_reason = None
     last_min = None
@@ -281,7 +296,7 @@ def run_pid(heater_pin):
             now = datetime.now()
             now_sec = time.time()
             temp, sample = reader()
-            stop = safety(temp, full_since > 0, full_since, rest_until, now_sec)
+            stop = "サイトで止めています" if not run_allowed() else safety(temp, full_since > 0, full_since, rest_until, now_sec)
             if stop == "入りっぱなしの上限を超えた":
                 rest_until = now_sec + REST_MIN * 60
             if stop:
@@ -295,16 +310,20 @@ def run_pid(heater_pin):
                     duty = min(pid.update(temp, dt), MAX_DUTY)
                     if duty < 1:
                         duty = 0.0
-                    # 10秒ごとに表示する（動いているのが見えるように。1秒ごとだと流れすぎる）
-                    if now_sec - last_print >= 9.5:
-                        last_print = now_sec
-                        print(f"{now:%H:%M:%S}  温度 {temp:5.2f}℃  強さ {duty:3.0f}%"
-                              f"  （P {pid.kp * (TARGET - temp):+.0f} / I {pid.integral:+.0f}）", flush=True)
                 heater.value = duty / 100
                 reason = "PID"
             if stop:
                 duty = 0.0
-            if duty >= 100:
+            if now_sec - last_print >= 9.5:     # 10秒ごとに表示する（1秒ごとだと流れすぎる）
+                last_print = now_sec
+                p_part = None if temp is None else pid.kp * (TARGET - temp)
+                recent.append({"t": int(now_sec * 1000), "temp": None if temp is None else round(temp, 2),
+                               "duty": round(duty), "p": None if p_part is None else round(p_part),
+                               "i": round(pid.integral), "reason": reason})
+                if not stop:
+                    print(f"{now:%H:%M:%S}  温度 {temp:5.2f}℃  強さ {duty:3.0f}%"
+                          f"  （P {p_part:+.0f} / I {pid.integral:+.0f}）", flush=True)
+            if duty >= MAX_DUTY:                # 強さ上限のまま入れっぱなし
                 full_since = full_since or now_sec
             else:
                 full_since = 0.0
@@ -312,7 +331,7 @@ def run_pid(heater_pin):
                 t = "--" if temp is None else f"{temp:.1f}"
                 print(f"{now:%H:%M:%S}  {reason}（温度 {t}℃）", flush=True)
                 last_reason = reason
-            write_state(now, temp, duty > 0, reason, None if stop else duty)
+            write_state(now, temp, duty > 0, reason, None if stop else duty, recent)
             if now.minute != last_min:
                 log.write([now.strftime("%Y-%m-%d %H:%M:%S"), "" if temp is None else f"{temp:.1f}",
                            "ON" if duty > 0 else "OFF", reason, "" if stop else f"{duty:.0f}"])
@@ -336,6 +355,8 @@ def run_onoff(heater, log):
         now_sec = time.time()
         temp, _ = reader()
         on, reason = decide(temp, heater.value == 1, on_since, rest_until, now_sec)
+        if not run_allowed():
+            on, reason = False, "サイトで止めています"
         if reason == "入りっぱなしの上限を超えた":
             rest_until = now_sec + REST_MIN * 60
         if on and heater.value != 1:

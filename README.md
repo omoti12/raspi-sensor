@@ -95,7 +95,9 @@ python3 ~/raspi-sensor/noise.py    # 騒音
 - **45℃** 以上は必ず切ります。
 - 温度が読めないとき・30分入りっぱなし（強さ100%が続く）のとき（10分休ませる）・プログラムが止まったときも、必ず切ります。
 - 1分ごとに `~/heater_log.csv` に記録します。今の状態は `/dev/shm/heater.json`。
-- 公開ページ（粉塵のサイト）の「ヒーターの温度」の欄と「ヒーター」タブで見られます（今の値は5秒ごと、グラフは5分ごと）。
+- 公開ページ（粉塵のサイト）の「ヒーターの温度」の欄と「ヒーター」タブで見られます（今の値と10秒ごとの数字は5秒ごと、グラフは5分ごと）。
+- 「ヒーター」タブの **動かす／止める** で操作できます（パスワードが要る。5回まちがえると15分使えない）。パスワードはラズパイで `python3 ~/raspi-sensor/heater_password.py` を実行して決めます（ハッシュだけを `~/.config/heater/password.json` に保存。リポジトリには入れない）。押した結果は `~/.heater_control.json` に残り、`heater_control.py` が毎秒読みます。
+- 自動起動（systemd）のときは、サイトで「動かす」を押すまでヒーターは切ったままです（`HEATER_WAIT_FOR_START=1`）。
 - 設定は `systemd/heater-control.service` の `Environment=` で変えます。
 
 | つなぐところ | ラズパイ側 |
@@ -130,6 +132,7 @@ journalctl -u heater-control -n 20                  # ログを見る
 | `sps30.py` / `pm25.py` | 粉塵センサー単体の読み取り |
 | `noise.py` | 騒音の測定・記録 |
 | `heater_control.py` | ヒーター制御（USB 温度計の温度で SSR を PID 制御） |
+| `heater_password.py` | 公開ページの「動かす／止める」のパスワードを決める |
 | `safelog.py` | 記録ファイルを壊れにくく書く共通処理 |
 | `setup_dust.sh` / `systemd/` | 自動起動の設定 |
 | `CLAUDE.md` | 作業の引き継ぎメモ |

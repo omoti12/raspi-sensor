@@ -57,6 +57,19 @@ summary{cursor:pointer;font-weight:700;font-size:15px}
 .guide th{background:#f9fafb}
 .guide td:first-child{font-weight:700;white-space:nowrap}
 .guide p{font-size:13px;margin:8px 0}
+.ctlbox{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#f9fafb}
+.ctlbox input{font:inherit;font-size:14px;border:1px solid #d1d5db;border-radius:6px;padding:5px 8px;width:160px}
+.ctlbox .state{font-weight:700;margin-right:8px}
+.ctlbox .msg{font-size:13px;color:var(--sub);width:100%}
+.ctlbox .msg.err{color:var(--warn)}
+button.go{background:#16a34a;color:#fff;border-color:#16a34a}
+button.stop{background:#dc2626;color:#fff;border-color:#dc2626}
+table.nums{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+table.nums th,table.nums td{border-bottom:1px solid var(--line);padding:4px 6px;text-align:right;white-space:nowrap}
+table.nums th:first-child,table.nums td:first-child,table.nums td:last-child{text-align:left}
+table.nums th{background:#f9fafb;position:sticky;top:0}
+table.nums td.in{color:#15803d}
+table.nums td.out{color:var(--warn);font-weight:700}
 .dl{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;margin-top:8px}
 @media (max-width:520px){
  .tile .v{font-size:24px}
@@ -103,12 +116,20 @@ summary{cursor:pointer;font-weight:700;font-size:15px}
   <div class="note">騒音計で補正していない参考値です。大きさの変化を比べる目安として見てください。</div>
  </div>
  <div class="pane" id="pane-heater" hidden>
+  <div class="ctlbox">
+   <span class="state" id="hState">状態を読み込み中…</span>
+   <input type="password" id="hPass" placeholder="パスワード" autocomplete="current-password" aria-label="パスワード">
+   <button class="go" id="hStart">動かす</button><button class="stop" id="hStop">止める</button>
+   <div class="msg" id="hMsg">動かす・止めるには、パスワードが要ります。</div>
+  </div>
   <div class="ctl"><div></div>
    <div class="legend"><span><i style="background:#dc2626"></i>温度</span><span><i style="background:#16a34a"></i>設定温度</span><span><i style="background:#bbf7d0;height:8px"></i>±0.5℃</span></div></div>
   <div class="wrap"><svg id="heaterChart" viewBox="0 0 800 300"></svg><div class="tip"></div></div>
   <h3>ヒーターの強さ</h3>
   <div class="wrap"><svg id="dutyChart" viewBox="0 0 800 300"></svg><div class="tip"></div></div>
   <div class="note">1分ごとの値です。強さは、ヒーターに電気を入れている時間の割合（PID で決めた値）です。0% は切れています。</div>
+  <h3>10秒ごとの数字 <span class="note">（新しい順・直近15分。5秒ごとに更新。緑は設定温度±0.5℃の中、赤はその外）</span></h3>
+  <div class="scroll"><table class="nums" id="hNums"></table></div>
  </div>
 </div>
 
@@ -318,6 +339,8 @@ function cards() {
   tile("count", c && fmt(c[0]), "個", c && `2.5µm以下 ${fmt(c[2])} ・ 10µm以下 ${fmt(c[4])}`);
   tile("noise", n && n[0], "dB", n && `最大 ${n[1]} dB`);
   heaterTile(rows);
+  heaterState();
+  heaterNums();
   const el = document.getElementById("time");
   if (ok) {
     el.textContent = "リアルタイム " + new Date(live.dust_t).toLocaleTimeString("ja-JP");
@@ -349,6 +372,53 @@ function heaterTile(rows) {
   const last = lastWith(rows, "heater");
   k.textContent = "ヒーターの温度";
   tile("heater", last && last[0].toFixed(2), "℃", h ? `制御中（${h.reason}）` : (last ? "止まっています（最後の記録）" : "止まっています"));
+}
+
+// 「動かす／止める」の状態
+function heaterState() {
+  const h = live && live.heater, el = document.getElementById("hState");
+  if (!el) return;
+  if (!live) { el.textContent = "ラズパイにつながりません"; return; }
+  if (!h) { el.textContent = "⚫ ヒーター制御のプログラムが止まっています"; return; }
+  el.textContent = h.run === false ? "⏸ 止めています" : (h.reason === "PID" ? "🟢 動いています" : `🟠 動いていますが切っています（${h.reason}）`);
+}
+
+// 10秒ごとの数字（ターミナルに出ているのと同じもの）
+function heaterNums() {
+  const el = document.getElementById("hNums");
+  if (!el) return;
+  const h = live && live.heater, list = h && h.recent ? h.recent.slice().reverse() : [];
+  if (!list.length) { el.innerHTML = '<tr><td class="off">まだありません（ヒーター制御が動いていると出ます）</td></tr>'; return; }
+  const tgt = h.target != null ? h.target : 40;
+  const tm = t => { const d = new Date(t); return d.toLocaleTimeString("ja-JP"); };
+  const sg = v => v == null ? "-" : (v > 0 ? "+" : "") + v;
+  let s = "<tr><th>時刻</th><th>温度</th><th>強さ</th><th>P</th><th>I</th><th>状態</th></tr>";
+  list.forEach(r => {
+    const cls = r.temp == null ? "" : Math.abs(r.temp - tgt) <= 0.5 ? "in" : "out";
+    s += `<tr><td>${tm(r.t)}</td><td class="${cls}">${r.temp == null ? "-" : r.temp.toFixed(2) + "℃"}</td>`
+      + `<td>${r.duty}%</td><td>${sg(r.p)}</td><td>${sg(r.i)}</td><td>${r.reason === "PID" ? "" : r.reason}</td></tr>`;
+  });
+  el.innerHTML = s;
+}
+
+async function heaterSend(action) {
+  const pass = document.getElementById("hPass").value, msg = document.getElementById("hMsg");
+  if (!pass) { msg.textContent = "パスワードを入れてください"; msg.className = "msg err"; return; }
+  if (action === "start" && !confirm("ヒーターを動かします。よろしいですか？")) return;
+  msg.textContent = "送っています…"; msg.className = "msg";
+  try {
+    const res = await fetch(LIVE_URL.replace(/\/live$/, "/heater"), {method: "POST",
+      headers: {"Content-Type": "text/plain"}, body: JSON.stringify({action, password: pass})});
+    const r = await res.json();
+    if (r.ok) {
+      msg.textContent = r.run ? "「動かす」を送りました。数秒で反映されます" : "「止める」を送りました。ヒーターは数秒で切れます";
+      msg.className = "msg";
+      document.getElementById("hPass").value = "";
+      setTimeout(loadLive, 1500);
+    } else { msg.textContent = r.error || "うまくいきませんでした"; msg.className = "msg err"; }
+  } catch (e) {
+    msg.textContent = "ラズパイにつながりませんでした"; msg.className = "msg err";
+  }
 }
 
 function dayControls() {
@@ -450,6 +520,8 @@ async function loadLive() {
   cards();
 }
 document.getElementById("day").onchange = e => setDay(e.target.value);
+document.getElementById("hStart").onclick = () => heaterSend("start");
+document.getElementById("hStop").onclick = () => heaterSend("stop");
 document.getElementById("prev").onclick = () => {
   const i = days.indexOf(day);
   if (day === "recent") setDay(days[days.length - 1]);

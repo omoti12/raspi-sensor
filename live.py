@@ -2,16 +2,27 @@
 # 公開ページ（docs/index.html）が数秒ごとに読みに来る。
 # 外からは Tailscale Funnel 経由で https://sanngou.taildf0ddf.ts.net/live として見える。
 # 返すのは /live だけ（記録ファイルそのものやラズパイの情報は出さない）。
+# POST /heater で、ヒーターの「動かす／止める」を受け付ける（パスワードが要る。まちがいが続くと15分止める）。
 import datetime
+import hashlib
+import hmac
 import json
 import math
 import os
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 8003
 DUST_LOG = os.path.expanduser("~/dust_log.csv")
 NOISE_LOG = os.path.expanduser("~/noise_log.csv")
 HEATER_STATE = "/dev/shm/heater.json"   # ヒーター制御（heater_control.py）の今の状態
+HEATER_CONTROL = os.path.expanduser("~/.heater_control.json")       # 「動かす／止める」（heater_control.py が読む）
+PASSWORD_FILE = os.path.expanduser("~/.config/heater/password.json")  # heater_password.py で作る（ハッシュだけ）
+MAX_FAILS, LOCK_SEC = 5, 15 * 60        # パスワードを5回まちがえたら15分は受け付けない
+fails = []                              # まちがえた時刻
+locked_until = 0.0
+lock = threading.Lock()
 FMT = "%Y-%m-%d %H:%M:%S"
 WINDOW = 60  # 個数と騒音は直近何秒で平均するか（公開ページの「直近1分」に合わせる）
 
@@ -92,10 +103,76 @@ def heater():
     if datetime.datetime.now().timestamp() - t > 30:
         return None
     return {"t": int(t * 1000), "temp": h.get("temp"), "duty": h.get("duty"), "on": h.get("on"),
-            "reason": h.get("reason"), "target": h.get("target"), "max": h.get("max")}
+            "reason": h.get("reason"), "target": h.get("target"), "max": h.get("max"),
+            "run": h.get("run"), "recent": h.get("recent") or []}
+
+
+def password_ok(password):
+    """保存してあるハッシュと比べる。パスワードが決めてなければ、いつも False"""
+    try:
+        with open(PASSWORD_FILE, encoding="utf-8") as f:
+            m = json.load(f)
+        h = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(m["salt"]), int(m["rounds"]))
+        return hmac.compare_digest(h.hex(), m["hash"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def control(body):
+    """「動かす／止める」。返す値: (HTTP の番号, 返す中身)"""
+    global locked_until
+    try:
+        req = json.loads(body)
+        action, password = req.get("action"), str(req.get("password", ""))
+    except (ValueError, AttributeError):
+        return 400, {"ok": False, "error": "送られた中身が読めません"}
+    if action not in ("start", "stop"):
+        return 400, {"ok": False, "error": "start か stop を指定してください"}
+    with lock:
+        now = time.time()
+        if now < locked_until:
+            return 429, {"ok": False, "error": f"パスワードを続けてまちがえたため、あと{int((locked_until - now) / 60) + 1}分は使えません"}
+        if not os.path.exists(PASSWORD_FILE):
+            return 503, {"ok": False, "error": "パスワードがまだ決められていません（ラズパイで heater_password.py）"}
+        if not password_ok(password):
+            fails[:] = [t for t in fails if now - t < LOCK_SEC] + [now]
+            if len(fails) >= MAX_FAILS:
+                locked_until = now + LOCK_SEC
+                fails.clear()
+                print(f"{datetime.datetime.now():%m/%d %H:%M:%S} パスワードを{MAX_FAILS}回まちがえたので15分止めます", flush=True)
+            return 401, {"ok": False, "error": "パスワードがちがいます"}
+        fails.clear()
+        run = action == "start"
+        with open(HEATER_CONTROL + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"run": run, "at": datetime.datetime.now().isoformat(timespec="seconds")}, f)
+        os.replace(HEATER_CONTROL + ".tmp", HEATER_CONTROL)
+        print(f"{datetime.datetime.now():%m/%d %H:%M:%S} サイトから「{'動かす' if run else '止める'}」", flush=True)
+        return 200, {"ok": True, "run": run}
 
 
 class Handler(BaseHTTPRequestHandler):
+    def send_json(self, code, obj):
+        body = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        if self.path.split("?")[0] != "/heater":
+            self.send_error(404)
+            return
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 2000:
+            self.send_json(413, {"ok": False, "error": "大きすぎます"})
+            return
+        code, obj = control(self.rfile.read(n).decode("utf-8", "replace"))
+        if code == 401:
+            time.sleep(1)       # まちがえたときは少し待たせる（何度も試されにくくする）
+        self.send_json(code, obj)
+
     def do_GET(self):
         if self.path.split("?")[0] != "/live":
             self.send_error(404)
