@@ -1,4 +1,4 @@
-# 公開ページ用に、粉塵・個数・騒音の「今の値」を返す（ポート 8003）
+# 公開ページ用に、粉塵・個数・騒音・ヒーターの「今の値」を返す（ポート 8003）
 # 公開ページ（docs/index.html）が数秒ごとに読みに来る。
 # 外からは Tailscale Funnel 経由で https://sanngou.taildf0ddf.ts.net/live として見える。
 # 返すのは /live だけ（記録ファイルそのものやラズパイの情報は出さない）。
@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = 8003
 DUST_LOG = os.path.expanduser("~/dust_log.csv")
 NOISE_LOG = os.path.expanduser("~/noise_log.csv")
+HEATER_STATE = "/dev/shm/heater.json"   # ヒーター制御（heater_control.py）の今の状態
 FMT = "%Y-%m-%d %H:%M:%S"
 WINDOW = 60  # 個数と騒音は直近何秒で平均するか（公開ページの「直近1分」に合わせる）
 
@@ -46,7 +47,7 @@ def latest():
     now = datetime.datetime.now()
     since = now - datetime.timedelta(seconds=WINDOW)
     out = {"now": int(now.timestamp() * 1000), "sps": None, "hm": None,
-           "count": None, "noise": None, "dust_t": None, "noise_t": None}
+           "count": None, "noise": None, "dust_t": None, "noise_t": None, "heater": None}
 
     dust = tail_rows(DUST_LOG)
     for t, v in reversed(dust):  # 一番新しい値（5秒ごと）
@@ -76,7 +77,22 @@ def latest():
         out["noise"] = [round(leq, 1), round(max(db), 1)]
     if noise:
         out["noise_t"] = int(noise[-1][0].timestamp() * 1000)
+    out["heater"] = heater()
     return out
+
+
+def heater():
+    """ヒーター制御の今の状態（温度・強さ・理由）。30秒以上更新がなければ None（止まっている）"""
+    try:
+        with open(HEATER_STATE, encoding="utf-8") as f:
+            h = json.load(f)
+        t = datetime.datetime.fromisoformat(h["iso"]).timestamp()
+    except (OSError, ValueError, KeyError):
+        return None
+    if datetime.datetime.now().timestamp() - t > 30:
+        return None
+    return {"t": int(t * 1000), "temp": h.get("temp"), "duty": h.get("duty"), "on": h.get("on"),
+            "reason": h.get("reason"), "target": h.get("target"), "max": h.get("max")}
 
 
 class Handler(BaseHTTPRequestHandler):

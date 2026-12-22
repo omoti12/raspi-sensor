@@ -1,4 +1,4 @@
-# 粉塵（dust_log.csv）と騒音（noise_log.csv）の記録を、5分ごとに GitHub Pages へ送る
+# 粉塵（dust_log.csv）・騒音（noise_log.csv）・ヒーター（heater_log.csv）の記録を、5分ごとに GitHub Pages へ送る
 # 送り先：omoti12/raspi-sensor の gh-pages ブランチ
 # 表示：https://omoti12.github.io/raspi-sensor/
 # 準備：gh auth login でログイン済みであること（README の手順を参照）
@@ -18,6 +18,7 @@ REPO_URL = "https://github.com/omoti12/raspi-sensor.git"
 HERE = os.path.dirname(os.path.abspath(__file__))
 DUST_LOG = os.path.expanduser("~/dust_log.csv")
 NOISE_LOG = os.path.expanduser("~/noise_log.csv")
+HEATER_LOG = os.path.expanduser("~/heater_log.csv")   # ヒーター制御の記録（1分ごと）
 WORK = os.path.expanduser("~/raspi-sensor-pages")
 INTERVAL = 300    # 何秒ごとに送るか
 GRAPH_HOURS = 24  # グラフ用に送る時間（1分ごとにまとめる）
@@ -147,7 +148,7 @@ class Minutes:
         k = t.replace(second=0, microsecond=0)
         if k not in self.m:
             self.m[k] = {"d": [0.0] * 7, "dn": [0] * 7, "c": [0.0] * 5, "cn": 0,
-                         "e": 0.0, "nmax": None, "nn": 0}
+                         "e": 0.0, "nmax": None, "nn": 0, "ht": 0.0, "hn": 0, "hd": 0.0, "hdn": 0}
         return self.m[k]
 
     def add_dust(self, t, line):
@@ -171,6 +172,28 @@ class Minutes:
         m["nn"] += 1
         m["nmax"] = db if m["nmax"] is None else max(m["nmax"], db)
 
+    def add_heater(self, t, line):
+        """ヒーター制御の記録（日時,温度,ヒーター,理由,出力%）"""
+        temp = to_float(line[1]) if len(line) > 1 else None
+        if temp is None:
+            return
+        m = self._get(t)
+        m["ht"] += temp
+        m["hn"] += 1
+        duty = to_float(line[4]) if len(line) > 4 else None
+        if duty is None and len(line) > 2 and line[2] == "OFF":
+            duty = 0.0      # 安全のために切っていたとき（出力の欄が空）
+        if duty is not None:
+            m["hd"] += duty
+            m["hdn"] += 1
+
+    def heater(self, k):
+        """[温度, 強さ%]。記録がなければ None"""
+        m = self.m[k]
+        if not m["hn"]:
+            return None
+        return [round(m["ht"] / m["hn"], 2), round(m["hd"] / m["hdn"]) if m["hdn"] else None]
+
     def keys(self):
         return sorted(self.m)
 
@@ -191,7 +214,7 @@ class Minutes:
         sps = avg[0:4] if any(v is not None for v in avg[0:4]) else None
         hm = avg[4:7] if any(v is not None for v in avg[4:7]) else None
         return {"t": int(k.timestamp() * 1000), "sps": sps, "hm": hm,
-                "noise": self.noise(k), "count": self.count(k)}
+                "noise": self.noise(k), "count": self.count(k), "heater": self.heater(k)}
 
     def blocks(self, keys):
         """10分ごとに、1分ごとの個数を合計する（まだ10分たっていない区切りは集計中）。"""
@@ -245,11 +268,13 @@ def write_day_csv(f, rows):
     w = csv.writer(f)
     w.writerow(["日時", "SPS30_PM1.0", "SPS30_PM2.5", "SPS30_PM4.0", "SPS30_PM10",
                 "HM3301_PM1.0", "HM3301_PM2.5", "HM3301_PM10"]
-               + [f"個数_{x}(個/L)" for x in SIZES] + ["騒音_1分平均(dB)", "騒音_1分最大(dB)"])
+               + [f"個数_{x}(個/L)" for x in SIZES] + ["騒音_1分平均(dB)", "騒音_1分最大(dB)",
+                                                         "ヒーター_温度(℃)", "ヒーター_強さ(%)"])
     for r in rows:
         t = datetime.datetime.fromtimestamp(r["t"] / 1000).strftime("%Y-%m-%d %H:%M")
         w.writerow([t] + (r["sps"] or [""] * 4) + (r["hm"] or [""] * 3)
-                   + (r["count"] or [""] * 5) + (r["noise"] or [""] * 2))
+                   + (r["count"] or [""] * 5) + (r["noise"] or [""] * 2)
+                   + [("" if v is None else v) for v in (r.get("heater") or [None, None])])
 
 
 def update_days():
@@ -261,7 +286,7 @@ def update_days():
     os.makedirs(DAYS_DIR, exist_ok=True)
     have = {f[:10] for f in os.listdir(DAYS_DIR) if f.endswith(".json")}
     mins = Minutes()
-    for path, add in ((DUST_LOG, mins.add_dust), (NOISE_LOG, mins.add_noise)):
+    for path, add in ((DUST_LOG, mins.add_dust), (NOISE_LOG, mins.add_noise), (HEATER_LOG, mins.add_heater)):
         for t, line in iter_log(path):
             if t.date() < today and t.strftime("%Y-%m-%d") not in have:
                 add(t, line)
@@ -290,6 +315,10 @@ def build():
     for t, line in noise:
         if t >= csv_from:
             mins.add_noise(t, line)
+    _, heater = read_recent(HEATER_LOG, 2_000_000)
+    for t, line in heater:
+        if t >= csv_from:
+            mins.add_heater(t, line)
     keys = mins.keys()
     block_rows = mins.blocks(keys)
 
@@ -305,6 +334,11 @@ def build():
         w = csv.writer(f)
         w.writerow(["日時", "騒音_1分平均(dB)", "騒音_1分最大(dB)"])
         w.writerows([[k.strftime("%Y-%m-%d %H:%M")] + mins.noise(k) for k in keys if mins.noise(k)])
+    with open(os.path.join(WORK, "heater.csv"), "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["日時", "ヒーター_温度(℃)", "ヒーター_強さ(%)"])
+        w.writerows([[k.strftime("%Y-%m-%d %H:%M")] + ["" if v is None else v for v in mins.heater(k)]
+                     for k in keys if mins.heater(k)])
     with open(os.path.join(WORK, "count_1min.csv"), "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
         w.writerow(["日時"] + [f"{x}(個/L)" for x in SIZES])
