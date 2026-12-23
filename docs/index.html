@@ -125,6 +125,8 @@ table.nums td.out{color:var(--warn);font-weight:700}
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px">
      <label>設定温度 <input type="number" id="hTarget" min="15" max="42" step="0.5" style="width:80px">℃（15〜42）</label>
      <label>強さの上限 <input type="number" id="hDuty" min="10" max="70" step="5" style="width:70px">%（10〜70）</label>
+     <label>上限のまま <input type="number" id="hOn" min="10" max="180" step="5" style="width:70px">分続いたら（10〜180）</label>
+     <label><input type="number" id="hRest" min="1" max="60" step="1" style="width:60px">分休ませる（1〜60）</label>
      <button id="hSave">設定を送る</button>
     </div>
     <div>上のパスワード欄にパスワードを入れてから押してください。</div>
@@ -394,7 +396,10 @@ function heaterState() {
   const ti = document.getElementById("hTarget"), du = document.getElementById("hDuty");
   if (ti && !ti.value && h.target != null) ti.value = h.target;
   if (du && !du.value && h.max_duty != null) du.value = h.max_duty;
-  if (st) st.textContent = h.max_duty == null ? "" : `設定：${h.target}℃（±0.5℃）・強さの上限 ${h.max_duty}%・安全のため ${h.max}℃ で必ず切る・PID（P ${h.kp} / I ${h.ti}秒 / D ${h.td}秒）`;
+  const on = document.getElementById("hOn"), re = document.getElementById("hRest");
+  if (on && !on.value && h.max_on_min != null) on.value = h.max_on_min;
+  if (re && !re.value && h.rest_min != null) re.value = h.rest_min;
+  if (st) st.textContent = h.max_duty == null ? "" : `設定：${h.target}℃（±0.5℃）・強さの上限 ${h.max_duty}%${h.max_on_min != null ? `（上限のまま${h.max_on_min}分続いたら${h.rest_min}分休む）` : ""}・安全のため ${h.max}℃ で必ず切る・PID（P ${h.kp} / I ${h.ti}秒 / D ${h.td}秒）`;
 }
 
 // 10秒ごとの数字（ターミナルに出ているのと同じもの）
@@ -423,8 +428,10 @@ async function heaterSend(action) {
   if (action === "set") {
     body.target = parseFloat(document.getElementById("hTarget").value);
     body.max_duty = parseFloat(document.getElementById("hDuty").value);
-    if (isNaN(body.target) || isNaN(body.max_duty)) { msg.textContent = "設定温度と強さの上限を入れてください"; msg.className = "msg err"; return; }
-    if (!confirm(`設定温度 ${body.target}℃・強さの上限 ${body.max_duty}% にします。よろしいですか？`)) return;
+    body.max_on_min = parseFloat(document.getElementById("hOn").value);
+    body.rest_min = parseFloat(document.getElementById("hRest").value);
+    if ([body.target, body.max_duty, body.max_on_min, body.rest_min].some(isNaN)) { msg.textContent = "4つとも入れてください"; msg.className = "msg err"; return; }
+    if (!confirm(`設定温度 ${body.target}℃・強さの上限 ${body.max_duty}%・上限のまま${body.max_on_min}分続いたら${body.rest_min}分休む にします。よろしいですか？`)) return;
   }
   msg.textContent = "送っています…"; msg.className = "msg";
   try {

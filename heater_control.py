@@ -73,7 +73,7 @@ WAIT_FOR_START = os.environ.get("HEATER_WAIT_FOR_START", "0") == "1"  # 1 = サ�
 
 def load_settings():
     """サイトで変えた設定温度・強さの上限があれば使う（なければ起動時の値のまま）。毎秒よぶ"""
-    global TARGET, MAX_DUTY
+    global TARGET, MAX_DUTY, MAX_ON_MIN, REST_MIN
     try:
         with open(CONTROL_PATH, encoding="utf-8") as f:
             c = json.load(f)
@@ -86,6 +86,16 @@ def load_settings():
             if m != MAX_DUTY:
                 print(f"{datetime.now():%H:%M:%S}  強さの上限を {m:g}% にしました（サイトから）", flush=True)
             MAX_DUTY = float(m)
+        for key, lo, hi, name in (("max_on_min", 10, 180, "入りっぱなしの上限"), ("rest_min", 1, 60, "休ませる時間")):
+            v = c.get(key)
+            if isinstance(v, (int, float)) and lo <= v <= hi:
+                old = MAX_ON_MIN if key == "max_on_min" else REST_MIN
+                if v != old:
+                    print(f"{datetime.now():%H:%M:%S}  {name}を {v:g}分 にしました（サイトから）", flush=True)
+                if key == "max_on_min":
+                    MAX_ON_MIN = float(v)
+                else:
+                    REST_MIN = float(v)
     except (OSError, ValueError, AttributeError):
         pass
 
@@ -237,7 +247,7 @@ def write_state(now, temp, on, reason, duty=None, recent=None):
         json.dump({"iso": now.astimezone().isoformat(timespec="seconds"), "on": on, "reason": reason,
                    "temp": temp, "target": TARGET, "band": BAND, "max": MAX_TEMP, "mode": MODE,
                    "duty": None if duty is None else round(duty, 1), "run": run_allowed(),
-                   "max_duty": MAX_DUTY, "kp": KP, "ti": TI, "td": TD,
+                   "max_duty": MAX_DUTY, "max_on_min": MAX_ON_MIN, "rest_min": REST_MIN, "kp": KP, "ti": TI, "td": TD,
                    "recent": list(recent or [])}, f, ensure_ascii=False)
     os.replace(STATE_PATH + ".tmp", STATE_PATH)
 

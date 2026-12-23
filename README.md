@@ -97,7 +97,7 @@ python3 ~/raspi-sensor/noise.py    # 騒音
 - 1分ごとに `~/heater_log.csv` に記録します。今の状態は `/dev/shm/heater.json`。
 - 公開ページ（粉塵のサイト）の「ヒーターの温度」の欄と「ヒーター」タブで見られます（今の値と10秒ごとの数字は5秒ごと、グラフは5分ごと）。
 - 「ヒーター」タブの **動かす／止める** で操作できます（パスワードが要る。5回まちがえると15分使えない）。パスワードはラズパイで `python3 ~/raspi-sensor/heater_password.py` を実行して決めます（ハッシュだけを `~/.config/heater/password.json` に保存。リポジトリには入れない）。押した結果は `~/.heater_control.json` に残り、`heater_control.py` が毎秒読みます。
-- 「設定を変える」から、設定温度（15〜42℃）と強さの上限（10〜70%）も変えられます（パスワードが要る。`~/.heater_control.json` に保存され、再起動なしで数秒で反映。systemd の値より優先）。
+- 「設定を変える」から、設定温度（15〜42℃）・強さの上限（10〜70%）・上限のまま何分続いたら（10〜180分）何分休ませるか（1〜60分）も変えられます（パスワードが要る。`~/.heater_control.json` に保存され、再起動なしで数秒で反映。systemd の値より優先）。
 - 自動起動（systemd）のときは、サイトで「動かす」を押すまでヒーターは切ったままです（`HEATER_WAIT_FOR_START=1`）。
 - 設定は `systemd/heater-control.service` の `Environment=` で変えます。
 

@@ -21,6 +21,8 @@ HEATER_CONTROL = os.path.expanduser("~/.heater_control.json")       # 「動か�
 PASSWORD_FILE = os.path.expanduser("~/.config/heater/password.json")  # heater_password.py で作る（ハッシュだけ）
 TARGET_RANGE = (15, 42)                 # サイトから決められる設定温度[℃]（安全の上限45℃より3℃以上低く）
 DUTY_RANGE = (10, 70)                   # サイトから決められる強さの上限[%]（サーモスタットと温度ヒューズを付けるまで70%まで）
+ON_RANGE = (10, 180)                    # サイトから決められる「入りっぱなしの上限」[分]
+REST_RANGE = (1, 60)                    # サイトから決められる「休ませる時間」[分]
 MAX_FAILS, LOCK_SEC = 5, 15 * 60        # パスワードを5回まちがえたら15分は受け付けない
 fails = []                              # まちがえた時刻
 locked_until = 0.0
@@ -107,7 +109,7 @@ def heater():
     return {"t": int(t * 1000), "temp": h.get("temp"), "duty": h.get("duty"), "on": h.get("on"),
             "reason": h.get("reason"), "target": h.get("target"), "max": h.get("max"),
             "run": h.get("run"), "recent": h.get("recent") or [],
-            "max_duty": h.get("max_duty"), "kp": h.get("kp"), "ti": h.get("ti"), "td": h.get("td")}
+            "max_duty": h.get("max_duty"), "max_on_min": h.get("max_on_min"), "rest_min": h.get("rest_min"), "kp": h.get("kp"), "ti": h.get("ti"), "td": h.get("td")}
 
 
 def password_ok(password):
@@ -142,6 +144,15 @@ def control(body):
             return 400, {"ok": False, "error": f"設定温度は {TARGET_RANGE[0]}〜{TARGET_RANGE[1]}℃ にしてください"}
         if not DUTY_RANGE[0] <= new["max_duty"] <= DUTY_RANGE[1]:
             return 400, {"ok": False, "error": f"強さの上限は {DUTY_RANGE[0]}〜{DUTY_RANGE[1]}% にしてください"}
+        for key, rng, name in (("max_on_min", ON_RANGE, "入りっぱなしの上限"), ("rest_min", REST_RANGE, "休ませる時間")):
+            if req.get(key) is None:
+                continue
+            try:
+                new[key] = round(float(req[key]))
+            except (TypeError, ValueError):
+                return 400, {"ok": False, "error": f"{name}を数字で入れてください"}
+            if not rng[0] <= new[key] <= rng[1]:
+                return 400, {"ok": False, "error": f"{name}は {rng[0]}〜{rng[1]}分 にしてください"}
     with lock:
         now = time.time()
         if now < locked_until:
@@ -165,7 +176,8 @@ def control(body):
             cur = {}
         if action == "set":
             cur.update(new)
-            what = f"設定 {new['target']:g}℃・上限 {new['max_duty']}%"
+            what = f"設定 {new['target']:g}℃・上限 {new['max_duty']}%" + (
+                f"・入りっぱなし {new['max_on_min']}分・休み {new['rest_min']}分" if "rest_min" in new and "max_on_min" in new else "")
         else:
             cur["run"] = action == "start"
             what = "動かす" if cur["run"] else "止める"
