@@ -20,6 +20,7 @@ HEATER_STATE = "/dev/shm/heater.json"   # ヒーター制御（heater_control.py
 HEATER_CONTROL = os.path.expanduser("~/.heater_control.json")       # 「動かす／止める」（heater_control.py が読む）
 PASSWORD_FILE = os.path.expanduser("~/.config/heater/password.json")  # heater_password.py で作る（ハッシュだけ）
 TARGET_RANGE = (15, 57)                 # サイトから決められる設定温度[℃]（さらに「必ず切る温度」より3℃以上低く）
+SURFACE_RANGE = (40, 150)               # サイトから決められる「表面で切る温度」[℃]
 MAX_TEMP_RANGE = (25, 60)               # サイトから決められる「必ず切る温度」[℃]（アクリルの箱なので60℃まで）
 DUTY_RANGE = (10, 100)                  # サイトから決められる強さの上限[%]（本人の希望で100%まで。サーモスタットと温度ヒューズが付くまでは近くにいるときだけ）
 ON_RANGE = (10, 180)                    # サイトから決められる「入りっぱなしの上限」[分]
@@ -110,7 +111,7 @@ def heater():
     return {"t": int(t * 1000), "temp": h.get("temp"), "duty": h.get("duty"), "on": h.get("on"),
             "reason": h.get("reason"), "target": h.get("target"), "max": h.get("max"),
             "run": h.get("run"), "recent": h.get("recent") or [],
-            "max_duty": h.get("max_duty"), "max_on_min": h.get("max_on_min"), "rest_min": h.get("rest_min"), "kp": h.get("kp"), "ti": h.get("ti"), "td": h.get("td")}
+            "surface": h.get("surface"), "surface_max": h.get("surface_max"), "max_duty": h.get("max_duty"), "max_on_min": h.get("max_on_min"), "rest_min": h.get("rest_min"), "kp": h.get("kp"), "ti": h.get("ti"), "td": h.get("td")}
 
 
 def password_ok(password):
@@ -152,6 +153,13 @@ def control(body):
                 return 400, {"ok": False, "error": f"必ず切る温度は {MAX_TEMP_RANGE[0]}〜{MAX_TEMP_RANGE[1]}℃ にしてください"}
             if new["target"] > new["max_temp"] - 3:
                 return 400, {"ok": False, "error": "設定温度は、必ず切る温度より3℃以上低くしてください"}
+        if req.get("surface_max") is not None:
+            try:
+                new["surface_max"] = round(float(req["surface_max"]))
+            except (TypeError, ValueError):
+                return 400, {"ok": False, "error": "表面で切る温度を数字で入れてください"}
+            if not SURFACE_RANGE[0] <= new["surface_max"] <= SURFACE_RANGE[1]:
+                return 400, {"ok": False, "error": f"表面で切る温度は {SURFACE_RANGE[0]}〜{SURFACE_RANGE[1]}℃ にしてください"}
         if not DUTY_RANGE[0] <= new["max_duty"] <= DUTY_RANGE[1]:
             return 400, {"ok": False, "error": f"強さの上限は {DUTY_RANGE[0]}〜{DUTY_RANGE[1]}% にしてください"}
         for key, rng, name in (("max_on_min", ON_RANGE, "入りっぱなしの上限"), ("rest_min", REST_RANGE, "休ませる時間")):
@@ -186,7 +194,7 @@ def control(body):
             cur = {}
         if action == "set":
             cur.update(new)
-            what = f"設定 {new['target']:g}℃・上限 {new['max_duty']}%" + (f"・必ず切る {new['max_temp']:g}℃" if "max_temp" in new else "") + (
+            what = f"設定 {new['target']:g}℃・上限 {new['max_duty']}%" + (f"・必ず切る {new['max_temp']:g}℃" if "max_temp" in new else "") + (f"・表面 {new['surface_max']}℃" if "surface_max" in new else "") + (
                 f"・入りっぱなし {new['max_on_min']}分・休み {new['rest_min']}分" if "rest_min" in new and "max_on_min" in new else "")
         else:
             cur["run"] = action == "start"

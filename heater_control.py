@@ -49,6 +49,8 @@ HEATER_PIN = os.environ.get("HEATER_PIN", "BOARD16")        # ヒーターの合
 SENSOR = os.environ.get("HEATER_SENSOR", "usb")            # 温度計: usb（Y2Kb の USB 温度モジュール）か sht31
 USB_PORT = os.environ.get("HEATER_USB_PORT", "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0")  # USB 温度計のポート
 USB_BAUD = int(os.environ.get("HEATER_USB_BAUD", "921600"))  # USB 温度計の通信速度（Y2Kb の出荷時の設定）
+SURFACE_PORT = os.environ.get("HEATER_SURFACE_PORT", "")    # ヒーター表面の温度計（K型熱電対の USB モジュール）。空なら使わない
+SURFACE_MAX = float(os.environ.get("HEATER_SURFACE_MAX", "100"))  # 表面がこの温度[℃]以上なら切る（5℃下がるまで入れない）
 USB_STALE = 30                                              # USB 温度計からこの秒数届かなければ「読めない」
 SHT31_ADDR = int(os.environ.get("HEATER_SHT31_ADDR", "0x44"), 0)    # SHT31 の I2C アドレス（Grove は 0x44）
 I2C_BUS = os.environ.get("HEATER_I2C_BUS", "3")             # SHT31 をつなぐ I2C（3 = 29番・31番ピンに作った専用の I2C）
@@ -73,7 +75,7 @@ WAIT_FOR_START = os.environ.get("HEATER_WAIT_FOR_START", "0") == "1"  # 1 = サ�
 
 def load_settings():
     """サイトで変えた設定温度・強さの上限があれば使う（なければ起動時の値のまま）。毎秒よぶ"""
-    global TARGET, MAX_DUTY, MAX_ON_MIN, REST_MIN, MAX_TEMP
+    global TARGET, MAX_DUTY, MAX_ON_MIN, REST_MIN, MAX_TEMP, SURFACE_MAX
     try:
         with open(CONTROL_PATH, encoding="utf-8") as f:
             c = json.load(f)
@@ -82,6 +84,11 @@ def load_settings():
             if x != MAX_TEMP:
                 print(f"{datetime.now():%H:%M:%S}  必ず切る温度を {x:g}℃ にしました（サイトから）", flush=True)
             MAX_TEMP = float(x)
+        s = c.get("surface_max")
+        if isinstance(s, (int, float)) and 40 <= s <= 150:
+            if s != SURFACE_MAX:
+                print(f"{datetime.now():%H:%M:%S}  表面で切る温度を {s:g}℃ にしました（サイトから）", flush=True)
+            SURFACE_MAX = float(s)
         t, m = c.get("target"), c.get("max_duty")
         if isinstance(t, (int, float)) and 10 <= t <= MAX_TEMP - 3:     # 安全の上限より3℃以上低いときだけ
             if t != TARGET:
@@ -128,9 +135,10 @@ class UsbThermo:
     """Y2Kb の USB 温度モジュール（Pt100 / K型熱電対）。「現在,平均,最大,最小」の行を約10秒ごとに送ってくる。
     裏で受け取り続けて、最後に届いた温度と時刻を覚えておく"""
 
-    def __init__(self):
+    def __init__(self, port=None):
         import serial                       # USB のときだけ使う
         self.serial = serial
+        self.port = port or USB_PORT
         self.temp = None
         self.ts = 0.0
         threading.Thread(target=self._loop, daemon=True).start()
@@ -138,7 +146,7 @@ class UsbThermo:
     def _loop(self):
         while True:
             try:
-                with self.serial.Serial(USB_PORT, USB_BAUD, timeout=2) as port:
+                with self.serial.Serial(self.port, USB_BAUD, timeout=2) as port:
                     while True:
                         line = port.readline()
                         parts = line.decode(errors="replace").strip().split(",")
@@ -159,6 +167,27 @@ class UsbThermo:
         if time.time() - self.ts > USB_STALE:
             return None, self.ts
         return self.temp, self.ts
+
+
+class SurfaceGuard:
+    """ヒーター表面の温度で切る（サーモスタットの代わり）。上限を超えたら、5℃下がるまで入れない"""
+
+    def __init__(self):
+        self.reader = UsbThermo(SURFACE_PORT).read if SURFACE_PORT else None
+        self.hot = False
+
+    def check(self):
+        """(表面の温度 か None, 切る理由 か None)"""
+        if not self.reader:
+            return None, None
+        t, _ = self.reader()
+        if t is None:
+            return None, "表面の温度が読めない"
+        if t >= SURFACE_MAX:
+            self.hot = True
+        elif t < SURFACE_MAX - 5:
+            self.hot = False
+        return t, ("表面が上限の温度を超えた" if self.hot else None)
 
 
 def make_reader():
@@ -246,13 +275,15 @@ class PID:
         return max(0.0, min(top, p + self.integral + d))
 
 
-def write_state(now, temp, on, reason, duty=None, recent=None):
+def write_state(now, temp, on, reason, duty=None, recent=None, surface=None):
     """今の状態を heater.json に書く（置き換えで更新する）。recent は10秒ごとの表示（サイトの一覧用）"""
     with open(STATE_PATH + ".tmp", "w", encoding="utf-8") as f:
         json.dump({"iso": now.astimezone().isoformat(timespec="seconds"), "on": on, "reason": reason,
                    "temp": temp, "target": TARGET, "band": BAND, "max": MAX_TEMP, "mode": MODE,
                    "duty": None if duty is None else round(duty, 1), "run": run_allowed(),
                    "max_duty": MAX_DUTY, "max_on_min": MAX_ON_MIN, "rest_min": REST_MIN, "kp": KP, "ti": TI, "td": TD,
+                   "surface": None if surface is None else round(surface, 2),
+                   "surface_max": SURFACE_MAX if SURFACE_PORT else None,
                    "recent": list(recent or [])}, f, ensure_ascii=False)
     os.replace(STATE_PATH + ".tmp", STATE_PATH)
 
@@ -301,14 +332,14 @@ def main():
 
 
 def sensor_name():
-    return f"USB 温度計 {USB_PORT}" if SENSOR == "usb" else f"SHT31 i2c-{I2C_BUS} {SHT31_ADDR:#x}"
+    return f"USB 温度計 {USB_PORT}" + (f"・表面 {SURFACE_PORT}（{SURFACE_MAX:g}℃で切る）" if SURFACE_PORT else "") if SENSOR == "usb" else f"SHT31 i2c-{I2C_BUS} {SHT31_ADDR:#x}"
 
 
 def open_log():
     """1分ごとの記録ファイルを開く（新しいときは見出しを書く）"""
     log = Appender(LOG_PATH)
     if os.path.getsize(LOG_PATH) == 0:
-        log.write(["日時", "温度(℃)", "ヒーター", "理由", "出力(%)"])
+        log.write(["日時", "温度(℃)", "ヒーター", "理由", "出力(%)", "表面(℃)"])
     return log
 
 
@@ -322,6 +353,7 @@ def run_pid(heater_pin):
     last_sample = None
     last_print = 0.0
     recent = deque(maxlen=90)       # 10秒ごとの表示を15分ぶん（サイトの一覧用）
+    guard = SurfaceGuard()
     full_since = rest_until = 0.0     # 100% で入れっぱなしになった時刻 / 休ませ終わる時刻
     last_reason = None
     last_min = None
@@ -332,7 +364,9 @@ def run_pid(heater_pin):
             now_sec = time.time()
             temp, sample = reader()
             load_settings()
-            stop = "サイトで止めています" if not run_allowed() else safety(temp, full_since > 0, full_since, rest_until, now_sec)
+            surf, surf_stop = guard.check()
+            stop = "サイトで止めています" if not run_allowed() else (
+                safety(temp, full_since > 0, full_since, rest_until, now_sec) or surf_stop)
             if stop == "入りっぱなしの上限を超えた":
                 rest_until = now_sec + REST_MIN * 60
             if stop:
@@ -355,7 +389,8 @@ def run_pid(heater_pin):
                 p_part = None if temp is None else pid.kp * (TARGET - temp)
                 recent.append({"t": int(now_sec * 1000), "temp": None if temp is None else round(temp, 2),
                                "duty": round(duty), "p": None if p_part is None else round(p_part),
-                               "i": round(pid.integral), "reason": reason})
+                               "i": round(pid.integral), "reason": reason,
+                               "surf": None if surf is None else round(surf, 1)})
                 if not stop:
                     print(f"{now:%H:%M:%S}  温度 {temp:5.2f}℃  強さ {duty:3.0f}%"
                           f"  （P {p_part:+.0f} / I {pid.integral:+.0f}）", flush=True)
@@ -367,10 +402,11 @@ def run_pid(heater_pin):
                 t = "--" if temp is None else f"{temp:.1f}"
                 print(f"{now:%H:%M:%S}  {reason}（温度 {t}℃）", flush=True)
                 last_reason = reason
-            write_state(now, temp, duty > 0, reason, None if stop else duty, recent)
+            write_state(now, temp, duty > 0, reason, None if stop else duty, recent, surf)
             if now.minute != last_min:
                 log.write([now.strftime("%Y-%m-%d %H:%M:%S"), "" if temp is None else f"{temp:.1f}",
-                           "ON" if duty > 0 else "OFF", reason, "" if stop else f"{duty:.0f}"])
+                           "ON" if duty > 0 else "OFF", reason, "" if stop else f"{duty:.0f}",
+                           "" if surf is None else f"{surf:.1f}"])
                 last_min = now.minute
             time.sleep(INTERVAL)
     finally:
@@ -383,6 +419,7 @@ def run_pid(heater_pin):
 def run_onoff(heater, log):
     """設定温度で入れたり切ったりするだけ（前のやり方）"""
     reader = make_reader()
+    guard = SurfaceGuard()
     on_since = rest_until = 0.0
     last_reason = None
     last_min = None
@@ -392,6 +429,9 @@ def run_onoff(heater, log):
         load_settings()
         temp, _ = reader()
         on, reason = decide(temp, heater.value == 1, on_since, rest_until, now_sec)
+        surf, surf_stop = guard.check()
+        if surf_stop:
+            on, reason = False, surf_stop
         if not run_allowed():
             on, reason = False, "サイトで止めています"
         if reason == "入りっぱなしの上限を超えた":
@@ -405,7 +445,7 @@ def run_onoff(heater, log):
             t = "--" if temp is None else f"{temp:.1f}"
             print(f"{now:%H:%M:%S}  {'ON ' if on else 'OFF'}  {reason}（温度 {t}℃）", flush=True)
             last_reason = reason
-        write_state(now, temp, on, reason)
+        write_state(now, temp, on, reason, surface=surf)
         if now.minute != last_min:
             log.write([now.strftime("%Y-%m-%d %H:%M:%S"), "" if temp is None else f"{temp:.1f}",
                        "ON" if on else "OFF", reason, ""])

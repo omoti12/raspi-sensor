@@ -148,7 +148,7 @@ class Minutes:
         k = t.replace(second=0, microsecond=0)
         if k not in self.m:
             self.m[k] = {"d": [0.0] * 7, "dn": [0] * 7, "c": [0.0] * 5, "cn": 0,
-                         "e": 0.0, "nmax": None, "nn": 0, "ht": 0.0, "hn": 0, "hd": 0.0, "hdn": 0}
+                         "e": 0.0, "nmax": None, "nn": 0, "ht": 0.0, "hn": 0, "hd": 0.0, "hdn": 0, "hs": 0.0, "hsn": 0}
         return self.m[k]
 
     def add_dust(self, t, line):
@@ -173,7 +173,7 @@ class Minutes:
         m["nmax"] = db if m["nmax"] is None else max(m["nmax"], db)
 
     def add_heater(self, t, line):
-        """ヒーター制御の記録（日時,温度,ヒーター,理由,出力%）"""
+        """ヒーター制御の記録（日時,温度,ヒーター,理由,出力%,表面）"""
         temp = to_float(line[1]) if len(line) > 1 else None
         if temp is None:
             return
@@ -186,13 +186,18 @@ class Minutes:
         if duty is not None:
             m["hd"] += duty
             m["hdn"] += 1
+        surf = to_float(line[5]) if len(line) > 5 else None
+        if surf is not None:
+            m["hs"] += surf
+            m["hsn"] += 1
 
     def heater(self, k):
-        """[温度, 強さ%]。記録がなければ None"""
+        """[温度, 強さ%, 表面]。記録がなければ None"""
         m = self.m[k]
         if not m["hn"]:
             return None
-        return [round(m["ht"] / m["hn"], 2), round(m["hd"] / m["hdn"]) if m["hdn"] else None]
+        return [round(m["ht"] / m["hn"], 2), round(m["hd"] / m["hdn"]) if m["hdn"] else None,
+                round(m["hs"] / m["hsn"], 1) if m["hsn"] else None]
 
     def keys(self):
         return sorted(self.m)
@@ -269,12 +274,12 @@ def write_day_csv(f, rows):
     w.writerow(["日時", "SPS30_PM1.0", "SPS30_PM2.5", "SPS30_PM4.0", "SPS30_PM10",
                 "HM3301_PM1.0", "HM3301_PM2.5", "HM3301_PM10"]
                + [f"個数_{x}(個/L)" for x in SIZES] + ["騒音_1分平均(dB)", "騒音_1分最大(dB)",
-                                                         "ヒーター_温度(℃)", "ヒーター_強さ(%)"])
+                                                         "ヒーター_温度(℃)", "ヒーター_強さ(%)", "ヒーター_表面(℃)"])
     for r in rows:
         t = datetime.datetime.fromtimestamp(r["t"] / 1000).strftime("%Y-%m-%d %H:%M")
         w.writerow([t] + (r["sps"] or [""] * 4) + (r["hm"] or [""] * 3)
                    + (r["count"] or [""] * 5) + (r["noise"] or [""] * 2)
-                   + [("" if v is None else v) for v in (r.get("heater") or [None, None])])
+                   + [("" if v is None else v) for v in ((r.get("heater") or []) + [None] * 3)[:3]])
 
 
 def update_days():
@@ -336,7 +341,7 @@ def build():
         w.writerows([[k.strftime("%Y-%m-%d %H:%M")] + mins.noise(k) for k in keys if mins.noise(k)])
     with open(os.path.join(WORK, "heater.csv"), "w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["日時", "ヒーター_温度(℃)", "ヒーター_強さ(%)"])
+        w.writerow(["日時", "ヒーター_温度(℃)", "ヒーター_強さ(%)", "ヒーター_表面(℃)"])
         w.writerows([[k.strftime("%Y-%m-%d %H:%M")] + ["" if v is None else v for v in mins.heater(k)]
                      for k in keys if mins.heater(k)])
     with open(os.path.join(WORK, "count_1min.csv"), "w", encoding="utf-8-sig", newline="") as f:
