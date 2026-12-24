@@ -89,7 +89,7 @@ table.nums td.out{color:var(--warn);font-weight:700}
  <div class="tile"><div class="k">PM2.5（HM3301）</div><div class="v" id="v-hm"></div><div class="s" id="s-hm"></div></div>
  <div class="tile"><div class="k">粒の数 0.5µm以下（空気1L）</div><div class="v" id="v-count"></div><div class="s" id="s-count"></div></div>
  <div class="tile"><div class="k">騒音（直近1分の平均）</div><div class="v" id="v-noise"></div><div class="s" id="s-noise"></div></div>
- <div class="tile"><div class="k" id="k-heater">ヒーターの温度</div><div class="v" id="v-heater"></div><div class="s" id="s-heater"></div></div>
+ <div class="tile"><div class="k" id="k-heater">箱の中の温度</div><div class="v" id="v-heater"></div><div class="s" id="s-heater"></div></div>
 </div>
 
 <div class="panel">
@@ -136,7 +136,7 @@ table.nums td.out{color:var(--warn);font-weight:700}
    <div class="msg" id="hMsg">動かす・止めるには、パスワードが要ります。</div>
   </div>
   <div class="ctl"><div></div>
-   <div class="legend"><span><i style="background:#dc2626"></i>温度</span><span><i style="background:#16a34a"></i>設定温度</span><span><i style="background:#bbf7d0;height:8px"></i>±0.5℃</span></div></div>
+   <div class="legend"><span><i style="background:#dc2626"></i>箱の中の温度</span><span><i style="background:#16a34a"></i>設定温度</span><span><i style="background:#bbf7d0;height:8px"></i>±0.5℃</span></div></div>
   <div class="wrap"><svg id="heaterChart" viewBox="0 0 800 300"></svg><div class="tip"></div></div>
   <h3>ヒーターの表面の温度 <span class="note">（K型熱電対。点線は、これ以上で切る温度）</span></h3>
   <div class="wrap"><svg id="surfaceChart" viewBox="0 0 800 300"></svg><div class="tip"></div></div>
@@ -379,14 +379,14 @@ function heaterTile(rows) {
   const h = live && live.heater;
   const k = document.getElementById("k-heater");
   if (h && h.temp != null) {
-    k.textContent = `ヒーターの温度（設定 ${h.target}℃）`;
+    k.textContent = `箱の中の温度（設定 ${h.target}℃）`;
     const why = h.reason === "PID" ? "" : ` ・ ${h.reason}`;
     const sf = h.surface != null ? ` ・ 表面 ${Number(h.surface).toFixed(1)}℃` : "";
     tile("heater", Number(h.temp).toFixed(2), "℃", `強さ ${h.duty == null ? 0 : Math.round(h.duty)}%${sf}${why}`);
     return;
   }
   const last = lastWith(rows, "heater");
-  k.textContent = "ヒーターの温度";
+  k.textContent = "箱の中の温度";
   tile("heater", last && last[0].toFixed(2), "℃", h ? `制御中（${h.reason}）` : (last ? "止まっています（最後の記録）" : "止まっています"));
 }
 
@@ -420,7 +420,7 @@ function heaterNums() {
   const tgt = h.target != null ? h.target : 40;
   const tm = t => { const d = new Date(t); return d.toLocaleTimeString("ja-JP"); };
   const sg = v => v == null ? "-" : (v > 0 ? "+" : "") + v;
-  let s = "<tr><th>時刻</th><th>温度</th><th>表面</th><th>強さ</th><th>P</th><th>I</th><th>状態</th></tr>";
+  let s = "<tr><th>時刻</th><th>箱の中</th><th>表面</th><th>強さ</th><th>P</th><th>I</th><th>状態</th></tr>";
   list.forEach(r => {
     const cls = r.temp == null ? "" : Math.abs(r.temp - tgt) <= 0.5 ? "in" : "out";
     s += `<tr><td>${tm(r.t)}</td><td class="${cls}">${r.temp == null ? "-" : r.temp.toFixed(2) + "℃"}</td>`
@@ -521,7 +521,7 @@ function draw() {
   } else if (tab === "heater") {
     const target = live && live.heater && live.heater.target != null ? live.heater.target : 40;
     chart("heaterChart", [
-      [rows.filter(r => r.heater).map(r => [r.t, r.heater[0]]), "#dc2626", "温度"],
+      [rows.filter(r => r.heater).map(r => [r.t, r.heater[0]]), "#dc2626", "箱の中"],
     ], "℃", false, {range: [target - 3, target + 3], band: [target - 0.5, target + 0.5], line: target});
     const smax = live && live.heater && live.heater.surface_max;
     chart("surfaceChart", [
