@@ -73,10 +73,15 @@ WAIT_FOR_START = os.environ.get("HEATER_WAIT_FOR_START", "0") == "1"  # 1 = サ�
 
 def load_settings():
     """サイトで変えた設定温度・強さの上限があれば使う（なければ起動時の値のまま）。毎秒よぶ"""
-    global TARGET, MAX_DUTY, MAX_ON_MIN, REST_MIN
+    global TARGET, MAX_DUTY, MAX_ON_MIN, REST_MIN, MAX_TEMP
     try:
         with open(CONTROL_PATH, encoding="utf-8") as f:
             c = json.load(f)
+        x = c.get("max_temp")
+        if isinstance(x, (int, float)) and 25 <= x <= 60:               # 必ず切る温度（アクリルの箱なので60℃まで）
+            if x != MAX_TEMP:
+                print(f"{datetime.now():%H:%M:%S}  必ず切る温度を {x:g}℃ にしました（サイトから）", flush=True)
+            MAX_TEMP = float(x)
         t, m = c.get("target"), c.get("max_duty")
         if isinstance(t, (int, float)) and 10 <= t <= MAX_TEMP - 3:     # 安全の上限より3℃以上低いときだけ
             if t != TARGET:

@@ -123,7 +123,8 @@ table.nums td.out{color:var(--warn);font-weight:700}
    <div class="msg" id="hSet"></div>
    <details class="msg" id="hSetBox"><summary>設定を変える</summary>
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px">
-     <label>設定温度 <input type="number" id="hTarget" min="15" max="42" step="0.5" style="width:80px">℃（15〜42）</label>
+     <label>設定温度 <input type="number" id="hTarget" min="15" max="57" step="0.5" style="width:80px">℃</label>
+     <label>必ず切る温度 <input type="number" id="hMaxT" min="25" max="60" step="1" style="width:70px">℃（25〜60。設定温度より3℃以上高く）</label>
      <label>強さの上限 <input type="number" id="hDuty" min="10" max="100" step="5" style="width:70px">%（10〜100）</label>
      <label>上限のまま <input type="number" id="hOn" min="10" max="180" step="5" style="width:70px">分続いたら（10〜180）</label>
      <label><input type="number" id="hRest" min="1" max="60" step="1" style="width:60px">分休ませる（1〜60）</label>
@@ -396,6 +397,8 @@ function heaterState() {
   const ti = document.getElementById("hTarget"), du = document.getElementById("hDuty");
   if (ti && !ti.value && h.target != null) ti.value = h.target;
   if (du && !du.value && h.max_duty != null) du.value = h.max_duty;
+  const mt = document.getElementById("hMaxT");
+  if (mt && !mt.value && h.max != null) mt.value = h.max;
   const on = document.getElementById("hOn"), re = document.getElementById("hRest");
   if (on && !on.value && h.max_on_min != null) on.value = h.max_on_min;
   if (re && !re.value && h.rest_min != null) re.value = h.rest_min;
@@ -428,11 +431,12 @@ async function heaterSend(action) {
   if (action === "set") {
     body.target = parseFloat(document.getElementById("hTarget").value);
     body.max_duty = parseFloat(document.getElementById("hDuty").value);
+    body.max_temp = parseFloat(document.getElementById("hMaxT").value);
     body.max_on_min = parseFloat(document.getElementById("hOn").value);
     body.rest_min = parseFloat(document.getElementById("hRest").value);
-    if ([body.target, body.max_duty, body.max_on_min, body.rest_min].some(isNaN)) { msg.textContent = "4つとも入れてください"; msg.className = "msg err"; return; }
+    if ([body.target, body.max_temp, body.max_duty, body.max_on_min, body.rest_min].some(isNaN)) { msg.textContent = "5つとも入れてください"; msg.className = "msg err"; return; }
     if (body.max_duty > 70 && !confirm("強さの上限を70%より上にすると、ヒーターの表面がとても熱くなります。サーモスタットと温度ヒューズが付くまでは、近くにいるときだけにしてください。続けますか？")) return;
-    if (!confirm(`設定温度 ${body.target}℃・強さの上限 ${body.max_duty}%・上限のまま${body.max_on_min}分続いたら${body.rest_min}分休む にします。よろしいですか？`)) return;
+    if (!confirm(`設定温度 ${body.target}℃・必ず切る温度 ${body.max_temp}℃・強さの上限 ${body.max_duty}%・上限のまま${body.max_on_min}分続いたら${body.rest_min}分休む にします。よろしいですか？`)) return;
   }
   msg.textContent = "送っています…"; msg.className = "msg";
   try {
