@@ -158,8 +158,8 @@ def control(body):
                 new["surface_max"] = round(float(req["surface_max"]))
             except (TypeError, ValueError):
                 return 400, {"ok": False, "error": "表面で切る温度を数字で入れてください"}
-            if not SURFACE_RANGE[0] <= new["surface_max"] <= SURFACE_RANGE[1]:
-                return 400, {"ok": False, "error": f"表面で切る温度は {SURFACE_RANGE[0]}〜{SURFACE_RANGE[1]}℃ にしてください"}
+            if new["surface_max"] != 0 and not SURFACE_RANGE[0] <= new["surface_max"] <= SURFACE_RANGE[1]:
+                return 400, {"ok": False, "error": f"表面で切る温度は {SURFACE_RANGE[0]}〜{SURFACE_RANGE[1]}℃ か、0（切らない）にしてください"}
         if not DUTY_RANGE[0] <= new["max_duty"] <= DUTY_RANGE[1]:
             return 400, {"ok": False, "error": f"強さの上限は {DUTY_RANGE[0]}〜{DUTY_RANGE[1]}% にしてください"}
         for key, rng, name in (("max_on_min", ON_RANGE, "入りっぱなしの上限"), ("rest_min", REST_RANGE, "休ませる時間")):
@@ -194,7 +194,7 @@ def control(body):
             cur = {}
         if action == "set":
             cur.update(new)
-            what = f"設定 {new['target']:g}℃・上限 {new['max_duty']}%" + (f"・必ず切る {new['max_temp']:g}℃" if "max_temp" in new else "") + (f"・表面 {new['surface_max']}℃" if "surface_max" in new else "") + (
+            what = f"設定 {new['target']:g}℃・上限 {new['max_duty']}%" + (f"・必ず切る {new['max_temp']:g}℃" if "max_temp" in new else "") + (("・表面では切らない" if new["surface_max"] == 0 else f"・表面 {new['surface_max']}℃") if "surface_max" in new else "") + (
                 f"・入りっぱなし {new['max_on_min']}分・休み {new['rest_min']}分" if "rest_min" in new and "max_on_min" in new else "")
         else:
             cur["run"] = action == "start"

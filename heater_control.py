@@ -50,7 +50,7 @@ SENSOR = os.environ.get("HEATER_SENSOR", "usb")            # 温度計: usb（Y2
 USB_PORT = os.environ.get("HEATER_USB_PORT", "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0")  # USB 温度計のポート
 USB_BAUD = int(os.environ.get("HEATER_USB_BAUD", "921600"))  # USB 温度計の通信速度（Y2Kb の出荷時の設定）
 SURFACE_PORT = os.environ.get("HEATER_SURFACE_PORT", "")    # ヒーター表面の温度計（K型熱電対の USB モジュール）。空なら使わない
-SURFACE_MAX = float(os.environ.get("HEATER_SURFACE_MAX", "100"))  # 表面がこの温度[℃]以上なら切る（5℃下がるまで入れない）
+SURFACE_MAX = float(os.environ.get("HEATER_SURFACE_MAX", "0"))  # 表面がこの温度[℃]以上なら切る（5℃下がるまで入れない）。0 = 表面では切らない（見るだけ）
 USB_STALE = 30                                              # USB 温度計からこの秒数届かなければ「読めない」
 SHT31_ADDR = int(os.environ.get("HEATER_SHT31_ADDR", "0x44"), 0)    # SHT31 の I2C アドレス（Grove は 0x44）
 I2C_BUS = os.environ.get("HEATER_I2C_BUS", "3")             # SHT31 をつなぐ I2C（3 = 29番・31番ピンに作った専用の I2C）
@@ -85,7 +85,7 @@ def load_settings():
                 print(f"{datetime.now():%H:%M:%S}  必ず切る温度を {x:g}℃ にしました（サイトから）", flush=True)
             MAX_TEMP = float(x)
         s = c.get("surface_max")
-        if isinstance(s, (int, float)) and 40 <= s <= 150:
+        if isinstance(s, (int, float)) and (s == 0 or 40 <= s <= 150):
             if s != SURFACE_MAX:
                 print(f"{datetime.now():%H:%M:%S}  表面で切る温度を {s:g}℃ にしました（サイトから）", flush=True)
             SURFACE_MAX = float(s)
@@ -181,6 +181,9 @@ class SurfaceGuard:
         if not self.reader:
             return None, None
         t, _ = self.reader()
+        if SURFACE_MAX <= 0:                # 表面では切らない（見るだけ）
+            self.hot = False
+            return t, None
         if t is None:
             return None, "表面の温度が読めない"
         if t >= SURFACE_MAX:
@@ -283,7 +286,7 @@ def write_state(now, temp, on, reason, duty=None, recent=None, surface=None):
                    "duty": None if duty is None else round(duty, 1), "run": run_allowed(),
                    "max_duty": MAX_DUTY, "max_on_min": MAX_ON_MIN, "rest_min": REST_MIN, "kp": KP, "ti": TI, "td": TD,
                    "surface": None if surface is None else round(surface, 2),
-                   "surface_max": SURFACE_MAX if SURFACE_PORT else None,
+                   "surface_max": SURFACE_MAX if SURFACE_PORT else None,     # 0 = 表面では切らない
                    "recent": list(recent or [])}, f, ensure_ascii=False)
     os.replace(STATE_PATH + ".tmp", STATE_PATH)
 
@@ -332,7 +335,7 @@ def main():
 
 
 def sensor_name():
-    return f"USB 温度計 {USB_PORT}" + (f"・表面 {SURFACE_PORT}（{SURFACE_MAX:g}℃で切る）" if SURFACE_PORT else "") if SENSOR == "usb" else f"SHT31 i2c-{I2C_BUS} {SHT31_ADDR:#x}"
+    return f"USB 温度計 {USB_PORT}" + (f"・表面 {SURFACE_PORT}（" + (f"{SURFACE_MAX:g}℃で切る）" if SURFACE_MAX > 0 else "見るだけ）") if SURFACE_PORT else "") if SENSOR == "usb" else f"SHT31 i2c-{I2C_BUS} {SHT31_ADDR:#x}"
 
 
 def open_log():

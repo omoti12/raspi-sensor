@@ -26,9 +26,9 @@ Environment=HEATER_SENSOR=usb
 # 温度計は「挿している USB の口」で決める（同じモジュールが2つあると by-id の名前が同じになるため）。口を変えたらここも直す
 # 箱の空気（Pt100）
 Environment=HEATER_USB_PORT=/dev/serial/by-path/platform-xhci-hcd.0-usb-0:2:1.0-port0
-# ヒーターの表面（K型熱電対）。この温度以上で切る（サイトから変えられる）
+# ヒーターの表面（K型熱電対）。SURFACE_MAX 以上で切る。0 = 切らない（見るだけ。本人の希望）。サイトから変えられる
 Environment=HEATER_SURFACE_PORT=/dev/serial/by-path/platform-xhci-hcd.0-usb-0:1:1.0-port0
-Environment=HEATER_SURFACE_MAX=100
+Environment=HEATER_SURFACE_MAX=0
 Environment=HEATER_SHT31_ADDR=0x44
 Environment=HEATER_I2C_BUS=3
 ExecStart=/usr/bin/python3 /home/sanngouki/raspi-sensor/heater_control.py

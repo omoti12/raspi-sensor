@@ -125,7 +125,7 @@ table.nums td.out{color:var(--warn);font-weight:700}
     <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px">
      <label>設定温度 <input type="number" id="hTarget" min="15" max="57" step="0.5" style="width:80px">℃</label>
      <label>必ず切る温度 <input type="number" id="hMaxT" min="25" max="60" step="1" style="width:70px">℃（25〜60。設定温度より3℃以上高く）</label>
-     <label>表面で切る温度 <input type="number" id="hSurf" min="40" max="150" step="5" style="width:70px">℃（40〜150。5℃下がるとまた入る）</label>
+     <label>表面で切る温度 <input type="number" id="hSurf" min="0" max="150" step="5" style="width:70px">℃（0＝切らない。切るなら40〜150、5℃下がるとまた入る）</label>
      <label>強さの上限 <input type="number" id="hDuty" min="10" max="100" step="5" style="width:70px">%（10〜100）</label>
      <label>上限のまま <input type="number" id="hOn" min="10" max="180" step="5" style="width:70px">分続いたら（10〜180）</label>
      <label><input type="number" id="hRest" min="1" max="60" step="1" style="width:60px">分休ませる（1〜60）</label>
@@ -138,7 +138,7 @@ table.nums td.out{color:var(--warn);font-weight:700}
   <div class="ctl"><div></div>
    <div class="legend"><span><i style="background:#dc2626"></i>箱の中の温度</span><span><i style="background:#16a34a"></i>設定温度</span><span><i style="background:#bbf7d0;height:8px"></i>±0.5℃</span></div></div>
   <div class="wrap"><svg id="heaterChart" viewBox="0 0 800 300"></svg><div class="tip"></div></div>
-  <h3>ヒーターの表面の温度 <span class="note">（K型熱電対。点線は、これ以上で切る温度）</span></h3>
+  <h3>ヒーターの表面の温度 <span class="note">（K型熱電対。点線は、これ以上で切る温度。0＝切らない設定のときは出ません）</span></h3>
   <div class="wrap"><svg id="surfaceChart" viewBox="0 0 800 300"></svg><div class="tip"></div></div>
   <h3>ヒーターの強さ</h3>
   <div class="wrap"><svg id="dutyChart" viewBox="0 0 800 300"></svg><div class="tip"></div></div>
@@ -408,7 +408,7 @@ function heaterState() {
   const on = document.getElementById("hOn"), re = document.getElementById("hRest");
   if (on && !on.value && h.max_on_min != null) on.value = h.max_on_min;
   if (re && !re.value && h.rest_min != null) re.value = h.rest_min;
-  if (st) st.textContent = h.max_duty == null ? "" : `設定：${h.target}℃（±0.5℃）${h.surface_max != null ? `・表面 ${h.surface_max}℃ で切る` : ""}・強さの上限 ${h.max_duty}%${h.max_on_min != null ? `（上限のまま${h.max_on_min}分続いたら${h.rest_min}分休む）` : ""}・安全のため ${h.max}℃ で必ず切る・PID（P ${h.kp} / I ${h.ti}秒 / D ${h.td}秒）`;
+  if (st) st.textContent = h.max_duty == null ? "" : `設定：${h.target}℃（±0.5℃）${h.surface_max == null ? "" : h.surface_max > 0 ? `・表面 ${h.surface_max}℃ で切る` : "・表面では切らない（見るだけ）"}・強さの上限 ${h.max_duty}%${h.max_on_min != null ? `（上限のまま${h.max_on_min}分続いたら${h.rest_min}分休む）` : ""}・安全のため ${h.max}℃ で必ず切る・PID（P ${h.kp} / I ${h.ti}秒 / D ${h.td}秒）`;
 }
 
 // 10秒ごとの数字（ターミナルに出ているのと同じもの）
@@ -444,7 +444,7 @@ async function heaterSend(action) {
     body.rest_min = parseFloat(document.getElementById("hRest").value);
     if ([body.target, body.max_temp, body.max_duty, body.max_on_min, body.rest_min].some(isNaN)) { msg.textContent = "5つとも入れてください"; msg.className = "msg err"; return; }
     if (body.max_duty > 70 && !confirm("強さの上限を70%より上にすると、ヒーターの表面がとても熱くなります。サーモスタットと温度ヒューズが付くまでは、近くにいるときだけにしてください。続けますか？")) return;
-    if (!confirm(`設定温度 ${body.target}℃・必ず切る温度 ${body.max_temp}℃${body.surface_max != null ? `・表面で切る温度 ${body.surface_max}℃` : ""}・強さの上限 ${body.max_duty}%・上限のまま${body.max_on_min}分続いたら${body.rest_min}分休む にします。よろしいですか？`)) return;
+    if (!confirm(`設定温度 ${body.target}℃・必ず切る温度 ${body.max_temp}℃${body.surface_max == null ? "" : body.surface_max > 0 ? `・表面で切る温度 ${body.surface_max}℃` : "・表面では切らない"}・強さの上限 ${body.max_duty}%・上限のまま${body.max_on_min}分続いたら${body.rest_min}分休む にします。よろしいですか？`)) return;
   }
   msg.textContent = "送っています…"; msg.className = "msg";
   try {
@@ -526,7 +526,7 @@ function draw() {
     const smax = live && live.heater && live.heater.surface_max;
     chart("surfaceChart", [
       [rows.filter(r => r.heater && r.heater[2] != null).map(r => [r.t, r.heater[2]]), "#9333ea", "表面"],
-    ], "℃", false, smax ? {line: smax} : {});
+    ], "℃", false, smax > 0 ? {line: smax} : {});
     chart("dutyChart", [
       [rows.filter(r => r.heater && r.heater[1] != null).map(r => [r.t, r.heater[1]]), "#f59e0b", "強さ"],
     ], "%", true);
